@@ -245,7 +245,10 @@ const AdminController = {
         targetApproved = approve === true || approve === 'true' || approve === 1 || approve === '1';
       }
 
-      await KosModel.update(id, { is_approved: targetApproved });
+      await KosModel.update(id, {
+        is_approved: targetApproved,
+        listing_status: targetApproved ? 'verified' : 'pending_verification',
+      });
       const updatedKos = await KosModel.findById(id);
 
       res.json({

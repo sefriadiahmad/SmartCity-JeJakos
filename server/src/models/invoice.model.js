@@ -32,6 +32,8 @@ function addCycleToDate(dateVal, payPeriod = 'bulanan') {
   const d = new Date(dateVal);
   if (payPeriod === 'tahunan') {
     d.setFullYear(d.getFullYear() + 1);
+  } else if (payPeriod === 'harian') {
+    d.setDate(d.getDate() + 1);
   } else {
     d.setMonth(d.getMonth() + 1);
   }
@@ -45,12 +47,17 @@ function formatInvoice(row) {
   return {
     id: row.id,
     booking_id: row.booking_id,
+    invoice_type: row.invoice_type || 'rent',
+    description: row.description || null,
     amount: parseFloat(row.amount),
+    paid_amount: parseFloat(row.paid_amount || 0),
     due_date: formatDate(row.due_date),
     status: row.status,
     payment_method: row.payment_method,
     payment_ref: row.payment_ref,
+    proof_url: row.proof_url || null,
     paid_at: row.paid_at,
+    cancel_reason: row.cancel_reason || null,
     created_at: row.created_at,
     booking: {
       id: row.booking_id,
@@ -75,9 +82,9 @@ function formatInvoice(row) {
     },
     tenant: {
       id: row.tenant_id,
-      name: row.tenant_name,
-      email: row.tenant_email,
-      phone: row.tenant_phone,
+      name: row.tenant_name || row.manual_tenant_name,
+      email: row.tenant_email || null,
+      phone: row.tenant_phone || row.manual_tenant_phone || null,
       photo_url: row.tenant_photo || null,
     },
     owner: {
@@ -100,25 +107,34 @@ const InvoiceModel = {
    */
   async create({
     booking_id,
+    invoice_type = 'rent',
+    description = null,
     amount,
+    paid_amount = 0,
     due_date,
     status = 'unpaid',
     payment_method = null,
     payment_ref = null,
+    proof_url = null,
     paid_at = null,
   }) {
     const formattedDueDate = formatDate(due_date);
     const formattedPaidAt = formatDateTime(paid_at);
+    const resolvedPaidAmount = status === 'paid' && !paid_amount ? parseFloat(amount) : parseFloat(paid_amount || 0);
     const [res] = await db.execute(
-      `INSERT INTO invoices (booking_id, amount, due_date, status, payment_method, payment_ref, paid_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO invoices (booking_id, invoice_type, description, amount, paid_amount, due_date, status, payment_method, payment_ref, proof_url, paid_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         booking_id,
+        invoice_type,
+        description,
         parseFloat(amount),
+        resolvedPaidAmount,
         formattedDueDate,
         status,
         payment_method,
         payment_ref,
+        proof_url,
         formattedPaidAt,
       ]
     );
@@ -131,8 +147,9 @@ const InvoiceModel = {
   async findById(id) {
     const [rows] = await db.execute(
       `SELECT 
-        i.id, i.booking_id, i.amount, i.due_date, i.status, i.payment_method, i.payment_ref, i.paid_at, i.created_at,
+        i.id, i.booking_id, i.invoice_type, i.description, i.amount, i.paid_amount, i.due_date, i.status, i.payment_method, i.payment_ref, i.proof_url, i.paid_at, i.cancel_reason, i.created_at,
         b.status AS booking_status, b.check_in_date AS booking_check_in, b.check_out_date AS booking_check_out, b.notes AS booking_notes,
+        b.manual_tenant_name, b.manual_tenant_phone,
         r.id AS room_id, r.room_number, r.price AS room_price, r.pay_period,
         k.id AS kos_id, k.name AS kos_name, k.address AS kos_address, k.district AS kos_district, k.owner_id AS kos_owner_id,
         u_tenant.id AS tenant_id, u_tenant.name AS tenant_name, u_tenant.email AS tenant_email, u_tenant.phone AS tenant_phone, u_tenant.photo_url AS tenant_photo,
@@ -142,7 +159,7 @@ const InvoiceModel = {
        JOIN bookings b ON i.booking_id = b.id
        JOIN rooms r ON b.room_id = r.id
        JOIN kos k ON r.kos_id = k.id
-       JOIN users u_tenant ON b.tenant_id = u_tenant.id
+       LEFT JOIN users u_tenant ON b.tenant_id = u_tenant.id
        JOIN users u_owner ON k.owner_id = u_owner.id
        WHERE i.id = ?
        LIMIT 1`,
@@ -231,8 +248,9 @@ const InvoiceModel = {
 
     const selectSql = `
       SELECT 
-        i.id, i.booking_id, i.amount, i.due_date, i.status, i.payment_method, i.payment_ref, i.paid_at, i.created_at,
+        i.id, i.booking_id, i.invoice_type, i.description, i.amount, i.paid_amount, i.due_date, i.status, i.payment_method, i.payment_ref, i.proof_url, i.paid_at, i.cancel_reason, i.created_at,
         b.status AS booking_status, b.check_in_date AS booking_check_in, b.check_out_date AS booking_check_out, b.notes AS booking_notes,
+        b.manual_tenant_name, b.manual_tenant_phone,
         r.id AS room_id, r.room_number, r.price AS room_price, r.pay_period,
         k.id AS kos_id, k.name AS kos_name, k.address AS kos_address, k.district AS kos_district, k.owner_id AS kos_owner_id,
         u_tenant.id AS tenant_id, u_tenant.name AS tenant_name, u_tenant.email AS tenant_email, u_tenant.phone AS tenant_phone, u_tenant.photo_url AS tenant_photo,
@@ -242,7 +260,7 @@ const InvoiceModel = {
       JOIN bookings b ON i.booking_id = b.id
       JOIN rooms r ON b.room_id = r.id
       JOIN kos k ON r.kos_id = k.id
-      JOIN users u_tenant ON b.tenant_id = u_tenant.id
+      LEFT JOIN users u_tenant ON b.tenant_id = u_tenant.id
       JOIN users u_owner ON k.owner_id = u_owner.id
       ${whereClause}
       ORDER BY i.id ${orderDirection}
@@ -290,7 +308,7 @@ const InvoiceModel = {
   /**
    * Update invoice status and payment metadata
    */
-  async updateStatus(id, { status, payment_method = null, payment_ref = null, paid_at = null }) {
+  async updateStatus(id, { status, payment_method = null, payment_ref = null, proof_url = null, paid_amount = undefined, cancel_reason = undefined, paid_at = null }) {
     const updates = ['status = ?'];
     const params = [status];
 
@@ -302,6 +320,23 @@ const InvoiceModel = {
     if (payment_ref !== undefined && payment_ref !== null) {
       updates.push('payment_ref = ?');
       params.push(payment_ref);
+    }
+
+    if (proof_url !== undefined && proof_url !== null) {
+      updates.push('proof_url = ?');
+      params.push(proof_url);
+    }
+
+    if (paid_amount !== undefined) {
+      updates.push('paid_amount = ?');
+      params.push(parseFloat(paid_amount));
+    } else if (status === 'paid') {
+      updates.push('paid_amount = amount');
+    }
+
+    if (cancel_reason !== undefined) {
+      updates.push('cancel_reason = ?');
+      params.push(cancel_reason);
     }
 
     if (paid_at !== undefined) {

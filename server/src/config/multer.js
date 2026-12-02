@@ -21,9 +21,24 @@ const fileFilter = (req, file, cb) => {
   }
 };
 
+const docFilter = (req, file, cb) => {
+  const allowed = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+  if (allowed.includes(file.mimetype)) {
+    cb(null, true);
+  } else {
+    cb(new Error('Hanya file JPG, PNG, WebP, atau PDF yang diperbolehkan'), false);
+  }
+};
+
 const upload = multer({
   storage,
   fileFilter,
+  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
+});
+
+upload.doc = multer({
+  storage,
+  fileFilter: docFilter,
   limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
 });
 

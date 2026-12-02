@@ -12,18 +12,21 @@ const KosModel = {
     district = null,
     type,
     description = null,
+    rules = null,
     is_approved = false,
     status = 'active',
+    listing_status = null,
     facility_ids = [],
   }) {
     const conn = await db.getConnection();
     try {
       await conn.beginTransaction();
 
+      const resolvedListingStatus = listing_status || (is_approved ? 'verified' : status === 'inactive' ? 'inactive' : 'pending_verification');
       const pointWkt = `POINT(${parseFloat(latitude)} ${parseFloat(longitude)})`;
       const [res] = await conn.execute(
-        `INSERT INTO kos (owner_id, name, address, location, district, type, description, is_approved, status)
-         VALUES (?, ?, ?, ST_GeomFromText(?, 4326), ?, ?, ?, ?, ?)`,
+        `INSERT INTO kos (owner_id, name, address, location, district, type, description, rules, is_approved, status, listing_status)
+         VALUES (?, ?, ?, ST_GeomFromText(?, 4326), ?, ?, ?, ?, ?, ?, ?)`,
         [
           owner_id,
           name,
@@ -32,8 +35,10 @@ const KosModel = {
           district,
           type,
           description,
+          rules,
           is_approved ? 1 : 0,
           status,
+          resolvedListingStatus,
         ]
       );
       const kosId = res.insertId;
@@ -69,8 +74,8 @@ const KosModel = {
         k.id, k.owner_id, k.name, k.address,
         ST_Latitude(k.location) AS latitude,
         ST_Longitude(k.location) AS longitude,
-        k.district, k.type, k.description,
-        k.is_approved, k.status,
+        k.district, k.type, k.description, k.rules,
+        k.is_approved, k.status, k.listing_status, k.rejection_reason,
         k.created_at, k.updated_at,
         u.name AS owner_name, u.phone AS owner_phone, u.photo_url AS owner_photo
       FROM kos k
@@ -104,7 +109,7 @@ const KosModel = {
 
     // Rooms
     const [rooms] = await db.execute(
-      `SELECT id, kos_id, room_number, price, pay_period, description, is_available, created_at, updated_at
+      `SELECT id, kos_id, room_number, size, price, pay_period, description, facilities_text, is_available, room_status, created_at, updated_at
        FROM rooms
        WHERE kos_id = ?
        ORDER BY room_number ASC, id ASC`,
@@ -124,7 +129,7 @@ const KosModel = {
     // Recent reviews
     const [reviews] = await db.execute(
       `SELECT 
-        r.id, r.user_id, r.rating, r.content, r.created_at,
+        r.id, r.user_id, r.rating, r.content, r.owner_reply, r.owner_reply_at, r.created_at,
         u.name AS user_name, u.photo_url AS user_photo
        FROM reviews r
        JOIN users u ON r.user_id = u.id
@@ -306,8 +311,8 @@ const KosModel = {
         ST_Latitude(k.location) AS latitude,
         ST_Longitude(k.location) AS longitude,
         ${distanceSelect}
-        k.district, k.type, k.description,
-        k.is_approved, k.status,
+        k.district, k.type, k.description, k.rules,
+        k.is_approved, k.status, k.listing_status, k.rejection_reason,
         k.created_at, k.updated_at,
         u.name AS owner_name, u.phone AS owner_phone,
         COALESCE(MIN(r.price), 0) AS min_price,
@@ -434,9 +439,21 @@ const KosModel = {
         updates.push('description = ?');
         values.push(fields.description);
       }
+      if (fields.rules !== undefined) {
+        updates.push('rules = ?');
+        values.push(fields.rules);
+      }
       if (fields.status !== undefined) {
         updates.push('status = ?');
         values.push(fields.status);
+      }
+      if (fields.listing_status !== undefined) {
+        updates.push('listing_status = ?');
+        values.push(fields.listing_status);
+      }
+      if (fields.rejection_reason !== undefined) {
+        updates.push('rejection_reason = ?');
+        values.push(fields.rejection_reason);
       }
       if (fields.is_approved !== undefined) {
         updates.push('is_approved = ?');
@@ -555,6 +572,27 @@ const KosModel = {
 
     const [res] = await db.execute('DELETE FROM kos_photos WHERE id = ?', [photoId]);
     return res.affectedRows > 0;
+  },
+
+  async reorderPhotos(kosId, photoIds) {
+    if (!Array.isArray(photoIds) || photoIds.length === 0) return false;
+    const conn = await db.getConnection();
+    try {
+      await conn.beginTransaction();
+      for (let i = 0; i < photoIds.length; i++) {
+        await conn.execute(
+          'UPDATE kos_photos SET sort_order = ? WHERE id = ? AND kos_id = ?',
+          [i, parseInt(photoIds[i], 10), kosId]
+        );
+      }
+      await conn.commit();
+      return true;
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      conn.release();
+    }
   },
 
   // Facilities

@@ -32,8 +32,8 @@ function createSession(res, user) {
 const authController = {
   async register(req, res, next) {
     try {
-      const { email, password, name, phone } = req.body;
-      const role = 'pencari';
+      const { email, password, name, phone, business_name, business_address } = req.body;
+      const role = req.body.role === 'pemilik' ? 'pemilik' : 'pencari';
 
       const existing = await UserModel.findByEmail(email.toLowerCase().trim());
       if (existing) {
@@ -51,8 +51,24 @@ const authController = {
         is_approved: false,
       });
 
+      if (role === 'pemilik') {
+        try {
+          const MitraModel = require('../models/mitra.model');
+          await MitraModel.updateProfile(userId, {
+            business_name: business_name || name || null,
+            business_phone: phone || null,
+            business_address: business_address || null,
+          });
+          await MitraModel.getOrInitSubscription(userId);
+        } catch (mitraErr) {
+          console.error('[Auth] Gagal inisialisasi profil mitra:', mitraErr.message);
+        }
+      }
+
       res.status(201).json({
-        message: 'Registrasi berhasil. Silakan masuk ke akun Anda.',
+        message: role === 'pemilik'
+          ? 'Pendaftaran mitra berhasil. Silakan masuk untuk melengkapi dokumen verifikasi.'
+          : 'Registrasi berhasil. Silakan masuk ke akun Anda.',
         user: {
           id: userId,
           email: email.toLowerCase().trim(),

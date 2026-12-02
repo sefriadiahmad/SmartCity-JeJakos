@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { FiX, FiTrash2 } from 'react-icons/fi';
+import { FiArrowLeft, FiArrowRight, FiX, FiTrash2 } from 'react-icons/fi';
 import api from '../../../services/api';
 import { getPhotoUrl } from '../../../utils/imageUrl';
 
@@ -117,6 +117,24 @@ export default function PhotoUploadModal({ isOpen, onClose, kos, onPhotosUpdated
     }
   };
 
+  const handleMovePhoto = async (index, direction) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= photos.length) return;
+    const reordered = [...photos];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(targetIdx, 0, moved);
+    setPhotos(reordered);
+    try {
+      await api.put(`/kos/${kos.id}/photos/reorder`, {
+        photo_ids: reordered.map((p) => p.id),
+      });
+      if (onPhotosUpdated) onPhotosUpdated();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Gagal mengubah urutan foto');
+      refreshKosDetail();
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col my-auto border border-slate-100">
@@ -224,9 +242,14 @@ export default function PhotoUploadModal({ isOpen, onClose, kos, onPhotosUpdated
 
           {/* Galeri Grid */}
           <div>
-            <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-3">
-              Foto Tersimpan ({photos.length})
-            </h3>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                Foto Tersimpan ({photos.length})
+              </h3>
+              <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${photos.length >= 3 ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>
+                {photos.length >= 3 ? 'Syarat min. 3 foto terpenuhi' : `Butuh ${3 - photos.length} foto lagi (min. 3)`}
+              </span>
+            </div>
 
             {loading ? (
               <div className="py-12 flex justify-center">
@@ -260,15 +283,39 @@ export default function PhotoUploadModal({ isOpen, onClose, kos, onPhotosUpdated
                           Kamar #{photo.room_id}
                         </span>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => handleDeletePhoto(photo.id)}
-                        className="absolute top-2 right-2 p-1.5 rounded-lg bg-red-600/90 text-white opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition shadow-sm hover:bg-red-700 cursor-pointer"
-                        title="Hapus foto"
-                        aria-label="Hapus foto"
-                      >
-                        <FiTrash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="absolute top-2 right-2 flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition">
+                        {idx > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleMovePhoto(idx, -1)}
+                            className="p-1.5 rounded-lg bg-slate-900/80 text-white shadow-sm hover:bg-slate-900 cursor-pointer"
+                            title="Geser kiri"
+                            aria-label="Geser kiri"
+                          >
+                            <FiArrowLeft className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {idx < photos.length - 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleMovePhoto(idx, 1)}
+                            className="p-1.5 rounded-lg bg-slate-900/80 text-white shadow-sm hover:bg-slate-900 cursor-pointer"
+                            title="Geser kanan"
+                            aria-label="Geser kanan"
+                          >
+                            <FiArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePhoto(photo.id)}
+                          className="p-1.5 rounded-lg bg-red-600/90 text-white shadow-sm hover:bg-red-700 cursor-pointer"
+                          title="Hapus foto"
+                          aria-label="Hapus foto"
+                        >
+                          <FiTrash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   );
                 })}

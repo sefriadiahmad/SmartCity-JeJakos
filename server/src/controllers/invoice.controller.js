@@ -217,7 +217,12 @@ const InvoiceController = {
 
       if (invoice.status === 'paid') {
         return res.status(400).json({
-          error: 'Tagihan ini sudah lunas',
+          error: 'Tagihan ini sudah lunas dan tidak dapat diubah',
+        });
+      }
+      if (invoice.status === 'cancelled') {
+        return res.status(400).json({
+          error: 'Tagihan yang dibatalkan tidak dapat dibayar',
         });
       }
 
@@ -225,23 +230,43 @@ const InvoiceController = {
         payment_method = 'manual',
         payment_ref = null,
         paid_at = null,
+        paid_amount: inputPaidAmount,
       } = req.body;
+
+      const totalAmount = parseFloat(invoice.amount);
+      const alreadyPaid = parseFloat(invoice.paid_amount || 0);
+      const addedAmount = inputPaidAmount !== undefined && inputPaidAmount !== '' && inputPaidAmount !== null
+        ? parseFloat(inputPaidAmount)
+        : (totalAmount - alreadyPaid);
+
+      if (isNaN(addedAmount) || addedAmount <= 0) {
+        return res.status(400).json({ error: 'Nominal pembayaran harus lebih dari 0' });
+      }
+      if (alreadyPaid + addedAmount > totalAmount + 0.01) {
+        return res.status(400).json({ error: 'Total pembayaran tidak boleh melebihi nilai tagihan' });
+      }
+
+      const newPaidAmount = Math.min(totalAmount, alreadyPaid + addedAmount);
+      const nextStatus = newPaidAmount >= totalAmount - 0.01 ? 'paid' : 'partial';
 
       const allowedMethods = ['manual', 'transfer'];
       const chosenMethod = allowedMethods.includes(payment_method) ? payment_method : 'manual';
       const defaultRef = `Pembayaran manual dikonfirmasi oleh ${req.user.name || 'pemilik kos'}`;
       const chosenRef = payment_ref ? payment_ref.trim() : defaultRef;
-      const paymentDate = paid_at || new Date();
+      const proofUrl = req.file ? `/uploads/${req.file.filename}` : null;
+      const paymentDate = nextStatus === 'paid' ? (paid_at || new Date()) : null;
 
       await InvoiceModel.updateStatus(invoice.id, {
-        status: 'paid',
+        status: nextStatus,
         payment_method: chosenMethod,
         payment_ref: chosenRef,
+        proof_url: proofUrl,
+        paid_amount: newPaidAmount,
         paid_at: paymentDate,
       });
 
       // F-30: Catat penghuni aktif setelah pemesanan diterima & dibayar
-      if (invoice.booking_id) {
+      if (nextStatus === 'paid' && invoice.booking_id) {
         const booking = await BookingModel.findById(invoice.booking_id);
         if (booking && (booking.status === 'accepted' || booking.status === 'pending')) {
           await BookingModel.recordActiveTenant(
@@ -254,7 +279,9 @@ const InvoiceController = {
       const updated = await InvoiceModel.findById(invoice.id);
 
       res.json({
-        message: 'Pembayaran manual berhasil dicatat',
+        message: nextStatus === 'paid'
+          ? 'Pembayaran manual berhasil dicatat lunas'
+          : 'Pembayaran sebagian berhasil dicatat',
         invoice: updated,
       });
     } catch (err) {
@@ -336,6 +363,80 @@ const InvoiceController = {
         message: 'Pemrosesan pengingat tagihan selesai',
         ...result,
       });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * POST /api/invoices/manual-create — [pemilik, admin] terbitkan tagihan tambahan/manual (M5.2)
+   */
+  async createManualInvoice(req, res, next) {
+    try {
+      const { booking_id, amount, due_date, invoice_type = 'additional', description } = req.body;
+      const bookingId = parseInt(booking_id, 10);
+      const parsedAmount = parseFloat(amount);
+
+      if (isNaN(bookingId) || isNaN(parsedAmount) || parsedAmount <= 0 || !due_date) {
+        return res.status(400).json({ error: 'Data tagihan tidak lengkap atau nominal tidak valid' });
+      }
+
+      const booking = await BookingModel.findById(bookingId);
+      if (!booking) return res.status(404).json({ error: 'Data sewa tidak ditemukan' });
+
+      if (req.user.role !== 'admin' && booking.owner.id !== req.user.id) {
+        return res.status(403).json({ error: 'Akses ditolak. Anda bukan pemilik kos terkait' });
+      }
+
+      const allowedTypes = ['rent', 'additional', 'adjustment'];
+      const resolvedType = allowedTypes.includes(invoice_type) ? invoice_type : 'additional';
+
+      const invId = await InvoiceModel.create({
+        booking_id: bookingId,
+        invoice_type: resolvedType,
+        description: description ? description.trim() : 'Tagihan tambahan',
+        amount: parsedAmount,
+        due_date,
+        status: 'unpaid',
+      });
+
+      const invoice = await InvoiceModel.findById(invId);
+      res.status(201).json({ message: 'Tagihan berhasil diterbitkan', invoice });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * PUT /api/invoices/:id/cancel — [pemilik, admin] batalkan tagihan yang belum lunas (§9.3, BR-07)
+   */
+  async cancelInvoice(req, res, next) {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) return res.status(400).json({ error: 'ID tagihan tidak valid' });
+
+      const invoice = await InvoiceModel.findById(id);
+      if (!invoice) return res.status(404).json({ error: 'Tagihan tidak ditemukan' });
+
+      if (req.user.role !== 'admin' && invoice.owner.id !== req.user.id) {
+        return res.status(403).json({ error: 'Akses ditolak' });
+      }
+
+      if (invoice.status === 'paid') {
+        return res.status(400).json({ error: 'Tagihan berstatus lunas tidak dapat dibatalkan (BR-07)' });
+      }
+      if (invoice.status === 'cancelled') {
+        return res.status(400).json({ error: 'Tagihan sudah dibatalkan' });
+      }
+
+      const reason = req.body?.reason?.trim();
+      if (!reason || reason.length < 3) {
+        return res.status(400).json({ error: 'Alasan pembatalan wajib diisi minimal 3 karakter' });
+      }
+
+      await InvoiceModel.updateStatus(id, { status: 'cancelled', cancel_reason: reason });
+      const updated = await InvoiceModel.findById(id);
+      res.json({ message: 'Tagihan berhasil dibatalkan', invoice: updated });
     } catch (err) {
       next(err);
     }

@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { FiAlertTriangle } from 'react-icons/fi';
+import { FiAlertTriangle, FiAward, FiDownload, FiMessageSquare, FiStar } from 'react-icons/fi';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line, Legend, AreaChart, Area } from 'recharts';
 import useAuth from '../../hooks/useAuth';
 import api from '../../services/api';
 import { formatCurrency } from '../../utils/formatCurrency';
+import { exportToCsv } from '../../utils/exportCsv';
 
 const STATUS_COLORS = {
   pending: '#d4860b', accepted: '#4a7c9b', active: '#1f6b58',
@@ -27,12 +28,20 @@ function formatMonth(ym) {
 export default function PemilikRingkasan() {
   const { user } = useAuth();
   const [data, setData] = useState(null);
+  const [overview, setOverview] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
-    api.get('/kos/owner-dashboard')
-      .then((res) => { if (active) setData(res.data); })
+    Promise.all([
+      api.get('/kos/owner-dashboard'),
+      api.get('/mitra/overview').catch(() => ({ data: null })),
+    ])
+      .then(([dashRes, ovRes]) => {
+        if (!active) return;
+        setData(dashRes.data);
+        setOverview(ovRes.data);
+      })
       .catch(() => {})
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -107,27 +116,106 @@ export default function PemilikRingkasan() {
     tersedia: Number(k.available_rooms),
   }));
 
+  const handleExportReport = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    exportToCsv(
+      `laporan-okupansi-kos-${today}.csv`,
+      ['Nama Kos', 'Total Kamar', 'Kamar Terisi', 'Kamar Tersedia', 'Okupansi (%)'],
+      (data.kosOccupancy || []).map((k) => {
+        const tot = Number(k.total_rooms || 0);
+        const avail = Number(k.available_rooms || 0);
+        const occ = tot - avail;
+        const pct = tot > 0 ? Math.round((occ / tot) * 100) : 0;
+        return [k.name, tot, occ, avail, `${pct}%`];
+      })
+    );
+  };
+
   return (
     <div className="flex-1 bg-[#f5f7f3] py-8">
       <div className="mx-auto max-w-7xl space-y-8 px-4 sm:px-6 lg:px-8">
         {/* Welcome */}
-        <div>
-          <p className="jk-label mb-2">Ringkasan pemilik</p><h1 className="font-[family-name:var(--font-display)] text-3xl text-[#18352f] sm:text-4xl">
-            Selamat Datang Kembali, {user?.name || 'Pemilik'}
-          </h1>
-          <p className="text-xs sm:text-sm text-[#60736d] mt-1">
-            Berikut ringkasan usaha kos Anda di Provinsi Jambi saat ini.
-          </p>
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+          <div>
+            <p className="jk-label mb-2">Ringkasan mitra pemilik kos</p><h1 className="font-[family-name:var(--font-display)] text-3xl text-[#18352f] sm:text-4xl">
+              Selamat Datang Kembali, {user?.name || 'Pemilik'}
+            </h1>
+            <p className="text-xs sm:text-sm text-[#60736d] mt-1">
+              Berikut ringkasan usaha kos, pesanan, tagihan, pengaduan, dan langganan Anda saat ini.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleExportReport}
+            className="inline-flex items-center gap-2 self-start rounded-[14px] border border-[#dce7e1] bg-white px-4 py-2.5 text-xs font-bold text-[#31564c] shadow-xs hover:border-[#1f6b58]"
+          >
+            <FiDownload className="h-4 w-4" />
+            Ekspor Laporan Okupansi (CSV)
+          </button>
         </div>
 
         {/* Unapproved Banner */}
         {user?.role === 'pemilik' && !user?.is_approved && (
-          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-3 shadow-xs">
-            <FiAlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-            <div className="text-xs leading-relaxed">
-              <p className="font-bold text-sm">Akun Dalam Verifikasi Admin</p>
-              <p className="mt-0.5">Akun pemilik Anda sedang ditinjau. Listing kos akan dipublikasikan setelah verifikasi admin.</p>
+          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-start gap-3">
+              <FiAlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div className="text-xs leading-relaxed">
+                <p className="font-bold text-sm">Akun Dalam Verifikasi Admin</p>
+                <p className="mt-0.5">Akun pemilik Anda sedang ditinjau. Lengkapi profil usaha & dokumen verifikasi agar listing kos segera dipublikasikan.</p>
+              </div>
             </div>
+            <Link to="/mitra/verifikasi" className="shrink-0 rounded-xl bg-amber-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-800">
+              Lengkapi Verifikasi →
+            </Link>
+          </div>
+        )}
+
+        {/* M1.4 Onboarding Checklist */}
+        {overview?.onboarding && !overview.onboarding.isComplete && (
+          <div className="jk-card p-5">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-bold text-[#18352f]">Panduan Awal Mitra ({overview.onboarding.completedCount}/{overview.onboarding.totalSteps})</h2>
+                <p className="text-xs text-[#60736d]">Lengkapi 4 langkah ini agar kos pertama Anda siap menerima pemesanan.</p>
+              </div>
+              <Link to="/mitra/verifikasi" className="text-xs font-bold text-[#1f6b58] hover:underline">Buka Detail →</Link>
+            </div>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {overview.onboarding.steps.map((s, idx) => (
+                <Link key={s.id} to={s.link} className={`flex items-center gap-2 rounded-xl border p-3 text-xs ${s.done ? 'border-[#b9d5c7] bg-[#e6eee9]/50 text-[#18352f]' : 'border-[#dce7e1] bg-white text-[#60736d] hover:border-[#1f6b58]'}`}>
+                  <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${s.done ? 'bg-[#1f6b58] text-white' : 'bg-[#f5efe4] text-[#c9784a]'}`}>{s.done ? '✓' : idx + 1}</span>
+                  <span className="font-semibold">{s.title}</span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* M8.1 Additional Mitra Strip: Complaints, Reviews, Subscription */}
+        {overview && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Link to="/complaints" className="jk-card jk-card-interactive flex items-center justify-between p-4">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#60736d]">Tiket Pengaduan</p>
+                <p className="mt-1 text-xl font-bold text-[#18352f]">{overview.openComplaints} <span className="text-xs font-normal text-[#60736d]">perlu ditangani</span></p>
+              </div>
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#f5efe4] text-[#c9784a]"><FiMessageSquare className="h-5 w-5" /></span>
+            </Link>
+            <Link to="/mitra/ulasan" className="jk-card jk-card-interactive flex items-center justify-between p-4">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#60736d]">Ulasan Penghuni</p>
+                <p className="mt-1 text-xl font-bold text-[#18352f]">{overview.unrepliedReviews} <span className="text-xs font-normal text-[#60736d]">belum ditanggapi</span></p>
+              </div>
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#fef6e6] text-[#d4860b]"><FiStar className="h-5 w-5" /></span>
+            </Link>
+            <Link to="/mitra/langganan" className="jk-card jk-card-interactive flex items-center justify-between p-4">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#60736d]">Langganan Mitra</p>
+                <p className="mt-1 text-base font-bold text-[#1f6b58]">{overview.subscription?.plan_name || 'Uji Coba Gratis'}</p>
+                <p className="text-[10px] text-[#60736d]">Jatuh tempo: {overview.subscription?.due_date || '-'}</p>
+              </div>
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#e6eee9] text-[#1f6b58]"><FiAward className="h-5 w-5" /></span>
+            </Link>
           </div>
         )}
 

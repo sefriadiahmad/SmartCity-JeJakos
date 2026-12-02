@@ -20,9 +20,11 @@ function formatBooking(row) {
     room_id: row.room_id,
     tenant_id: row.tenant_id,
     status: row.status,
+    source: row.source || 'platform',
     check_in_date: formatDate(row.check_in_date),
     check_out_date: formatDate(row.check_out_date),
     notes: row.notes,
+    end_reason: row.end_reason || null,
     created_at: row.created_at,
     updated_at: row.updated_at,
     room: {
@@ -45,9 +47,9 @@ function formatBooking(row) {
     },
     tenant: {
       id: row.tenant_id,
-      name: row.tenant_name,
-      email: row.tenant_email,
-      phone: row.tenant_phone,
+      name: row.tenant_name || row.manual_tenant_name,
+      email: row.tenant_email || null,
+      phone: row.tenant_phone || row.manual_tenant_phone || null,
       photo_url: row.tenant_photo || null,
     },
     owner: {
@@ -89,7 +91,8 @@ const BookingModel = {
   async findById(id) {
     const [rows] = await db.execute(
       `SELECT 
-        b.id, b.room_id, b.tenant_id, b.status, b.check_in_date, b.check_out_date, b.notes,
+        b.id, b.room_id, b.tenant_id, b.manual_tenant_name, b.manual_tenant_phone, b.status, b.source,
+        b.check_in_date, b.check_out_date, b.notes, b.end_reason,
         b.created_at, b.updated_at,
         r.room_number, r.price AS room_price, r.pay_period, r.description AS room_description, r.is_available AS room_is_available,
         k.id AS kos_id, k.owner_id AS kos_owner_id, k.name AS kos_name, k.address AS kos_address, k.district AS kos_district, k.type AS kos_type,
@@ -100,7 +103,7 @@ const BookingModel = {
        FROM bookings b
        JOIN rooms r ON b.room_id = r.id
        JOIN kos k ON r.kos_id = k.id
-       JOIN users u_tenant ON b.tenant_id = u_tenant.id
+       LEFT JOIN users u_tenant ON b.tenant_id = u_tenant.id
        JOIN users u_owner ON k.owner_id = u_owner.id
        WHERE b.id = ?
        LIMIT 1`,
@@ -211,7 +214,8 @@ const BookingModel = {
 
     const selectSql = `
       SELECT 
-        b.id, b.room_id, b.tenant_id, b.status, b.check_in_date, b.check_out_date, b.notes,
+        b.id, b.room_id, b.tenant_id, b.manual_tenant_name, b.manual_tenant_phone, b.status, b.source,
+        b.check_in_date, b.check_out_date, b.notes, b.end_reason,
         b.created_at, b.updated_at,
         r.room_number, r.price AS room_price, r.pay_period, r.description AS room_description, r.is_available AS room_is_available,
         k.id AS kos_id, k.owner_id AS kos_owner_id, k.name AS kos_name, k.address AS kos_address, k.district AS kos_district, k.type AS kos_type,
@@ -222,7 +226,7 @@ const BookingModel = {
       FROM bookings b
       JOIN rooms r ON b.room_id = r.id
       JOIN kos k ON r.kos_id = k.id
-      JOIN users u_tenant ON b.tenant_id = u_tenant.id
+      LEFT JOIN users u_tenant ON b.tenant_id = u_tenant.id
       JOIN users u_owner ON k.owner_id = u_owner.id
       ${whereClause}
       ORDER BY b.id ${orderDirection}
@@ -432,7 +436,8 @@ const BookingModel = {
 
     const selectSql = `
       SELECT 
-        b.id, b.room_id, b.tenant_id, b.status, b.check_in_date, b.check_out_date, b.notes,
+        b.id, b.room_id, b.tenant_id, b.manual_tenant_name, b.manual_tenant_phone, b.status, b.source,
+        b.check_in_date, b.check_out_date, b.notes, b.end_reason,
         b.created_at, b.updated_at,
         r.room_number, r.price AS room_price, r.pay_period, r.description AS room_description, r.is_available AS room_is_available,
         k.id AS kos_id, k.owner_id AS kos_owner_id, k.name AS kos_name, k.address AS kos_address, k.district AS kos_district, k.type AS kos_type,
@@ -443,7 +448,7 @@ const BookingModel = {
       FROM bookings b
       JOIN rooms r ON b.room_id = r.id
       JOIN kos k ON r.kos_id = k.id
-      JOIN users u_tenant ON b.tenant_id = u_tenant.id
+      LEFT JOIN users u_tenant ON b.tenant_id = u_tenant.id
       JOIN users u_owner ON k.owner_id = u_owner.id
       ${whereClause}
       ORDER BY b.check_in_date DESC, b.id DESC

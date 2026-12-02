@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { FiAlertTriangle, FiHome, FiCamera, FiMapPin, FiLayers, FiEdit2, FiTrash2, FiPlus, FiClock, FiCheckCircle } from 'react-icons/fi';
+import { Link, useSearchParams } from 'react-router-dom';
+import { FiAlertTriangle, FiHome, FiCamera, FiMapPin, FiLayers, FiEdit2, FiTrash2, FiPlus, FiClock, FiCheckCircle, FiSend } from 'react-icons/fi';
 import useAuth from '../../hooks/useAuth';
 import api from '../../services/api';
 import { formatCurrency } from '../../utils/formatCurrency';
@@ -114,6 +114,15 @@ export default function PemilikDashboard() {
     setPhotoModalOpen(true);
   };
 
+  const handleSubmitDraft = async (kos) => {
+    try {
+      await api.put(`/kos/${kos.id}`, { listing_status: 'pending_verification', status: 'active' });
+      fetchMyKos();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Gagal mengajukan verifikasi listing');
+    }
+  };
+
   // Register global callbacks for post-creation flow in KosFormModal
   useEffect(() => {
     window.__jejakos_openRooms = (kos) => {
@@ -141,14 +150,19 @@ export default function PemilikDashboard() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
         {/* Unapproved Notice Banner */}
         {user?.role === 'pemilik' && !user?.is_approved && (
-          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-3 shadow-xs">
-            <FiAlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-            <div className="text-xs leading-relaxed">
-              <p className="font-bold text-sm">Akun Dalam Verifikasi Admin</p>
-              <p className="mt-0.5">
-                Akun pemilik Anda saat ini sedang ditinjau oleh Admin JeJakos. Setelah diverifikasi oleh admin, seluruh listing kos yang Anda daftarkan dapat dipublikasikan untuk pencari kos.
-              </p>
+          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-start gap-3">
+              <FiAlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+              <div className="text-xs leading-relaxed">
+                <p className="font-bold text-sm">Akun Dalam Verifikasi Admin</p>
+                <p className="mt-0.5">
+                  Akun pemilik Anda sedang ditinjau oleh Admin JeJakos. Pastikan profil usaha dan dokumen verifikasi sudah lengkap agar listing Anda dapat dipublikasikan.
+                </p>
+              </div>
             </div>
+            <Link to="/mitra/verifikasi" className="shrink-0 rounded-xl bg-amber-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-800">
+              Kelola Verifikasi →
+            </Link>
           </div>
         )}
 
@@ -294,21 +308,29 @@ export default function PemilikDashboard() {
                                 Kos {kos.type}
                               </span>
 
-                              {/* Approval */}
+                              {/* Listing Status (§9.1 / M2.6) */}
                               <span
                                 className={`text-[10px] font-semibold px-2 py-0.5 rounded-md shadow-xs ${
-                                  kos.is_approved
+                                  kos.is_approved || kos.listing_status === 'verified'
                                     ? 'bg-emerald-100 text-emerald-800'
+                                    : kos.listing_status === 'draft'
+                                    ? 'bg-slate-200 text-slate-800'
+                                    : kos.listing_status === 'rejected'
+                                    ? 'bg-rose-100 text-rose-800'
                                     : 'bg-amber-100 text-amber-800'
                                 }`}
                               >
-                                {kos.is_approved ? (
+                                {kos.is_approved || kos.listing_status === 'verified' ? (
                                   <span className="inline-flex items-center gap-1">
                                     <FiCheckCircle className="w-3 h-3" /> Terverifikasi
                                   </span>
+                                ) : kos.listing_status === 'draft' ? (
+                                  <span>Draft</span>
+                                ) : kos.listing_status === 'rejected' ? (
+                                  <span>Ditolak</span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1">
-                                    <FiClock className="w-3 h-3" /> Menunggu Approval
+                                    <FiClock className="w-3 h-3" /> Menunggu Verifikasi
                                   </span>
                                 )}
                               </span>
@@ -357,6 +379,28 @@ export default function PemilikDashboard() {
                                 </span>
                               </div>
                             </div>
+
+                            {/* Min 3 photos & rejection notice */}
+                            {(kos.photos?.length || 0) < 3 && (
+                              <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-900 flex items-center justify-between gap-2">
+                                <span>Minimal 3 foto disarankan agar siap tayang ({kos.photos?.length || 0}/3).</span>
+                                <button type="button" onClick={() => handleOpenPhotos(kos)} className="font-bold underline shrink-0">Unggah</button>
+                              </div>
+                            )}
+                            {kos.listing_status === 'rejected' && kos.rejection_reason && (
+                              <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-[11px] text-rose-800">
+                                <strong>Alasan Penolakan:</strong> {kos.rejection_reason}
+                              </div>
+                            )}
+                            {kos.listing_status === 'draft' && (
+                              <button
+                                type="button"
+                                onClick={() => handleSubmitDraft(kos)}
+                                className="w-full py-1.5 px-3 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition flex items-center justify-center gap-1.5"
+                              >
+                                <FiSend className="w-3.5 h-3.5" /> Ajukan Verifikasi Listing
+                              </button>
+                            )}
 
                             {/* Facilities tags */}
                             {kos.facilities && kos.facilities.length > 0 && (

@@ -11,7 +11,8 @@ const navItems = [
 const linkBase = 'rounded-[14px] px-3 py-2.5 transition-colors duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9784a]';
 
 export default function Navbar() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
+  const dashboardPath = user?.role === 'admin' ? '/admin/dashboard' : user?.role === 'pemilik' ? '/dashboard/ringkasan' : '/dashboard/ringkasan-pencari';
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const isActive = (to) => {
@@ -36,7 +37,7 @@ export default function Navbar() {
           ))}
           <span className="mx-2 h-6 w-px bg-[#dce7e1]" aria-hidden="true" />
           {isAuthenticated ? (
-            <Link to="/bookings" className="rounded-[14px] bg-[#1f6b58] px-4 py-2.5 text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-[#18352f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9784a]">Dashboard</Link>
+            <Link to={dashboardPath} className="rounded-[14px] bg-[#1f6b58] px-4 py-2.5 text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-[#18352f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9784a]">Dashboard</Link>
           ) : (
             <>
               <Link to="/login" className={`${linkBase} text-[#60736d] hover:bg-[#e6eee9] hover:text-[#18352f]`}>Masuk</Link>
@@ -59,7 +60,7 @@ export default function Navbar() {
           </div>
           <div className="mt-2 grid grid-cols-2 gap-2 border-t border-[#dce7e1] pt-3" aria-label="Akun">
             {isAuthenticated ? (
-              <Link to="/bookings" onClick={closeMobile} tabIndex={mobileOpen ? 0 : -1} className="col-span-2 min-h-11 rounded-[14px] bg-[#1f6b58] px-3 py-2.5 text-center text-white hover:bg-[#18352f]">Dashboard</Link>
+              <Link to={dashboardPath} onClick={closeMobile} tabIndex={mobileOpen ? 0 : -1} className="col-span-2 min-h-11 rounded-[14px] bg-[#1f6b58] px-3 py-2.5 text-center text-white hover:bg-[#18352f]">Dashboard</Link>
             ) : (
               <>
                 <Link to="/login" onClick={closeMobile} tabIndex={mobileOpen ? 0 : -1} className="min-h-11 rounded-[14px] border border-[#dce7e1] px-3 py-2.5 text-center text-[#60736d] hover:border-[#1f6b58] hover:text-[#18352f]">Masuk</Link>

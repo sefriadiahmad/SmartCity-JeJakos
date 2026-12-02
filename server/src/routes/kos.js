@@ -78,6 +78,16 @@ router.post(
   kosController.uploadPhotos
 );
 
+// PUT /api/kos/:id/photos/reorder — [pemilik, admin] urutkan ulang foto (M2.3)
+router.put(
+  '/:id/photos/reorder',
+  kosId,
+  auth,
+  rbac('pemilik', 'admin'),
+  rbac.requireApproved,
+  kosController.reorderPhotos
+);
+
 // DELETE /api/kos/:id/photos/:photoId — [pemilik, admin] hapus foto
 router.delete(
   '/:id/photos/:photoId',

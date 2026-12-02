@@ -73,10 +73,13 @@ const RoomController = {
 
       const {
         room_number,
+        size,
         price,
         pay_period,
         description,
+        facilities_text,
         is_available,
+        room_status,
         photos,
         photo_urls,
       } = req.body;
@@ -103,10 +106,13 @@ const RoomController = {
       const roomId = await RoomModel.create({
         kos_id: kosId,
         room_number: room_number || null,
+        size: size || null,
         price: parseFloat(price),
         pay_period: pay_period || 'bulanan',
         description: description || null,
+        facilities_text: facilities_text || null,
         is_available: is_available !== undefined ? (is_available === true || is_available === 'true' || is_available === '1' || is_available === 1) : true,
+        room_status: room_status || null,
         photo_urls: combinedPhotos,
       });
 
@@ -146,19 +152,25 @@ const RoomController = {
 
       const {
         room_number,
+        size,
         price,
         pay_period,
         description,
+        facilities_text,
         is_available,
+        room_status,
         photos,
         photo_urls,
       } = req.body;
 
       const updateFields = {};
       if (room_number !== undefined) updateFields.room_number = room_number;
+      if (size !== undefined) updateFields.size = size;
       if (price !== undefined) updateFields.price = parseFloat(price);
       if (pay_period !== undefined) updateFields.pay_period = pay_period;
       if (description !== undefined) updateFields.description = description;
+      if (facilities_text !== undefined) updateFields.facilities_text = facilities_text;
+      if (room_status !== undefined) updateFields.room_status = room_status;
       if (is_available !== undefined) {
         updateFields.is_available = is_available === true || is_available === 'true' || is_available === '1' || is_available === 1;
       }
@@ -221,8 +233,54 @@ const RoomController = {
         return res.status(404).json({ error: 'Kamar tidak ditemukan' });
       }
 
+      if (await RoomModel.hasActiveBookings(roomId)) {
+        return res.status(400).json({ error: 'Kamar memiliki pemesanan atau sewa aktif sehingga tidak dapat dihapus, hanya dapat dinonaktifkan' });
+      }
+
       await RoomModel.delete(roomId);
       res.json({ message: 'Kamar berhasil dihapus' });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async duplicateRoom(req, res, next) {
+    try {
+      const kosId = getKosId(req);
+      const roomId = parseInt(req.params.roomId || req.params.id, 10);
+      if (isNaN(kosId) || isNaN(roomId)) {
+        return res.status(400).json({ error: 'ID kos atau ID kamar tidak valid' });
+      }
+
+      const kos = await KosModel.findById(kosId);
+      if (!kos) return res.status(404).json({ error: 'Kos tidak ditemukan' });
+
+      const isAdmin = req.user.role === 'admin';
+      if (!isAdmin && req.user.id !== kos.owner_id) {
+        return res.status(403).json({ error: 'Akses ditolak. Anda bukan pemilik kos ini' });
+      }
+
+      const sourceRoom = await RoomModel.findById(roomId);
+      if (!sourceRoom || sourceRoom.kos_id !== kosId) {
+        return res.status(404).json({ error: 'Kamar sumber tidak ditemukan' });
+      }
+
+      const existingRooms = await RoomModel.findByKosId(kosId);
+      const nextNum = `${sourceRoom.room_number || `Kamar #${sourceRoom.id}`} (Salinan ${existingRooms.length + 1})`;
+      const newRoomId = await RoomModel.create({
+        kos_id: kosId,
+        room_number: nextNum,
+        size: sourceRoom.size || null,
+        price: sourceRoom.price,
+        pay_period: sourceRoom.pay_period,
+        description: sourceRoom.description,
+        facilities_text: sourceRoom.facilities_text || null,
+        is_available: true,
+        room_status: 'available',
+      });
+
+      const newRoom = await RoomModel.findById(newRoomId);
+      res.status(201).json({ message: 'Kamar berhasil diduplikasi', room: newRoom });
     } catch (err) {
       next(err);
     }

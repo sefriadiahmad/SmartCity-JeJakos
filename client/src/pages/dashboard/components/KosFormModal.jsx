@@ -103,7 +103,9 @@ export default function KosFormModal({ isOpen, onClose, onSuccess, initialData =
     latitude: initialData?.latitude !== undefined ? initialData.latitude : -1.6140,
     longitude: initialData?.longitude !== undefined ? initialData.longitude : 103.5200,
     description: initialData?.description || '',
+    rules: initialData?.rules || '',
     status: initialData?.status || 'active',
+    listing_status: initialData?.listing_status || 'pending_verification',
     facility_ids: initialFacIds,
   });
 
@@ -190,8 +192,10 @@ export default function KosFormModal({ isOpen, onClose, onSuccess, initialData =
         latitude: parseFloat(formData.latitude),
         longitude: parseFloat(formData.longitude),
         description: formData.description.trim() || null,
+        rules: formData.rules.trim() || null,
         facility_ids: formData.facility_ids,
         status: formData.status,
+        listing_status: formData.listing_status,
       };
 
       let res;
@@ -479,6 +483,38 @@ export default function KosFormModal({ isOpen, onClose, onSuccess, initialData =
               className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
             />
           </div>
+
+          {/* Aturan Kos (M2.1) */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Aturan Kos (Jam Malam, Tamu, Kebersihan, dll.)
+            </label>
+            <textarea
+              name="rules"
+              rows={2}
+              value={formData.rules}
+              onChange={handleChange}
+              placeholder="Contoh: Jam malam tamu pukul 22.00 WIB, dilarang merokok di dalam kamar, menjaga ketenangan..."
+              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
+            />
+          </div>
+
+          {!isEdit && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Tahap Publikasi Listing (M2.6)
+              </label>
+              <select
+                name="listing_status"
+                value={formData.listing_status}
+                onChange={handleChange}
+                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
+              >
+                <option value="pending_verification">Ajukan Verifikasi Admin Sekarang</option>
+                <option value="draft">Simpan sebagai Draft terlebih dahulu</option>
+              </select>
+            </div>
+          )}
 
           {/* Status (jika edit) */}
           {isEdit && (

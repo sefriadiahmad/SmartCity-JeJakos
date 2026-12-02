@@ -196,6 +196,8 @@ const KosController = {
         district,
         type,
         description,
+        rules,
+        listing_status,
         facility_ids,
         owner_id,
         is_approved,
@@ -203,9 +205,8 @@ const KosController = {
 
       const isAdmin = req.user.role === 'admin';
       const targetOwnerId = isAdmin && owner_id ? parseInt(owner_id, 10) : req.user.id;
-      const initialApproved = isAdmin && is_approved !== undefined
-        ? (is_approved === true || is_approved === 'true' || is_approved === 1 || is_approved === '1')
-        : false;
+      const initialApproved = false;
+      const initialListingStatus = listing_status === 'draft' ? 'draft' : 'pending_verification';
 
       let parsedFacilityIds = [];
       if (facility_ids) {
@@ -229,8 +230,10 @@ const KosController = {
         district: district || null,
         type,
         description: description || null,
+        rules: rules || null,
         is_approved: initialApproved,
         status: 'active',
+        listing_status: initialListingStatus,
         facility_ids: parsedFacilityIds,
       });
 
@@ -269,7 +272,9 @@ const KosController = {
         district,
         type,
         description,
+        rules,
         status,
+        listing_status,
         facility_ids,
         is_approved,
       } = req.body;
@@ -280,7 +285,15 @@ const KosController = {
       if (district !== undefined) updateFields.district = district;
       if (type !== undefined) updateFields.type = type;
       if (description !== undefined) updateFields.description = description;
+      if (rules !== undefined) updateFields.rules = rules;
       if (status !== undefined) updateFields.status = status;
+      if (listing_status !== undefined && ['draft', 'pending_verification', 'inactive'].includes(listing_status)) {
+        updateFields.listing_status = listing_status;
+      } else if (status === 'inactive') {
+        updateFields.listing_status = 'inactive';
+      } else if (status === 'active' && kos.listing_status === 'inactive') {
+        updateFields.listing_status = kos.is_approved ? 'verified' : 'pending_verification';
+      }
       if (latitude !== undefined && longitude !== undefined) {
         updateFields.latitude = parseFloat(latitude);
         updateFields.longitude = parseFloat(longitude);
@@ -434,6 +447,32 @@ const KosController = {
 
       await KosModel.deletePhoto(photoId);
       res.json({ message: 'Foto berhasil dihapus' });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async reorderPhotos(req, res, next) {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) return res.status(400).json({ error: 'ID kos tidak valid' });
+
+      const kos = await KosModel.findById(id);
+      if (!kos) return res.status(404).json({ error: 'Kos tidak ditemukan' });
+
+      const isAdmin = req.user.role === 'admin';
+      if (!isAdmin && req.user.id !== kos.owner_id) {
+        return res.status(403).json({ error: 'Akses ditolak. Anda bukan pemilik kos ini' });
+      }
+
+      const { photo_ids } = req.body;
+      if (!Array.isArray(photo_ids) || photo_ids.length === 0) {
+        return res.status(400).json({ error: 'Daftar urutan foto wajib diisi' });
+      }
+
+      await KosModel.reorderPhotos(id, photo_ids);
+      const updatedKos = await KosModel.findById(id);
+      res.json({ message: 'Urutan foto berhasil diperbarui', photos: updatedKos.photos });
     } catch (err) {
       next(err);
     }

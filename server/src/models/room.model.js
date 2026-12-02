@@ -4,26 +4,35 @@ const RoomModel = {
   async create({
     kos_id,
     room_number = null,
+    size = null,
     price,
     pay_period = 'bulanan',
     description = null,
+    facilities_text = null,
     is_available = true,
+    room_status = null,
     photo_urls = [],
   }) {
     const conn = await db.getConnection();
     try {
       await conn.beginTransaction();
 
+      const resolvedStatus = room_status || (is_available ? 'available' : 'occupied');
+      const resolvedAvail = resolvedStatus === 'available' ? 1 : 0;
+
       const [res] = await conn.execute(
-        `INSERT INTO rooms (kos_id, room_number, price, pay_period, description, is_available)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO rooms (kos_id, room_number, size, price, pay_period, description, facilities_text, is_available, room_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           kos_id,
           room_number,
+          size,
           parseFloat(price),
           pay_period,
           description,
-          is_available ? 1 : 0,
+          facilities_text,
+          resolvedAvail,
+          resolvedStatus,
         ]
       );
       const roomId = res.insertId;
@@ -56,8 +65,8 @@ const RoomModel = {
   async findById(id) {
     const [rows] = await db.execute(
       `SELECT 
-        r.id, r.kos_id, r.room_number, r.price, r.pay_period,
-        r.description, r.is_available, r.created_at, r.updated_at,
+        r.id, r.kos_id, r.room_number, r.size, r.price, r.pay_period,
+        r.description, r.facilities_text, r.is_available, r.room_status, r.created_at, r.updated_at,
         k.owner_id, k.name AS kos_name
        FROM rooms r
        JOIN kos k ON r.kos_id = k.id
@@ -89,8 +98,8 @@ const RoomModel = {
   async findByKosId(kos_id, { available = null } = {}) {
     let query = `
       SELECT 
-        r.id, r.kos_id, r.room_number, r.price, r.pay_period,
-        r.description, r.is_available, r.created_at, r.updated_at
+        r.id, r.kos_id, r.room_number, r.size, r.price, r.pay_period,
+        r.description, r.facilities_text, r.is_available, r.room_status, r.created_at, r.updated_at
       FROM rooms r
       WHERE r.kos_id = ?
     `;
@@ -147,6 +156,10 @@ const RoomModel = {
         updates.push('room_number = ?');
         values.push(fields.room_number);
       }
+      if (fields.size !== undefined) {
+        updates.push('size = ?');
+        values.push(fields.size);
+      }
       if (fields.price !== undefined) {
         updates.push('price = ?');
         values.push(parseFloat(fields.price));
@@ -159,9 +172,20 @@ const RoomModel = {
         updates.push('description = ?');
         values.push(fields.description);
       }
-      if (fields.is_available !== undefined) {
+      if (fields.facilities_text !== undefined) {
+        updates.push('facilities_text = ?');
+        values.push(fields.facilities_text);
+      }
+      if (fields.room_status !== undefined) {
+        updates.push('room_status = ?');
+        values.push(fields.room_status);
+        updates.push('is_available = ?');
+        values.push(fields.room_status === 'available' ? 1 : 0);
+      } else if (fields.is_available !== undefined) {
         updates.push('is_available = ?');
         values.push(fields.is_available ? 1 : 0);
+        updates.push('room_status = ?');
+        values.push(fields.is_available ? 'available' : 'occupied');
       }
 
       if (updates.length > 0) {
@@ -200,6 +224,14 @@ const RoomModel = {
     } finally {
       conn.release();
     }
+  },
+
+  async hasActiveBookings(roomId) {
+    const [rows] = await db.execute(
+      `SELECT id FROM bookings WHERE room_id = ? AND status IN ('pending', 'accepted', 'active') LIMIT 1`,
+      [roomId]
+    );
+    return rows.length > 0;
   },
 
   async delete(id) {

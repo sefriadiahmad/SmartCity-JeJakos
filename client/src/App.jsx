@@ -12,6 +12,11 @@ import KosDetailPage from './pages/kos/KosDetailPage';
 import PemilikDashboard from './pages/dashboard/PemilikDashboard';
 import PemilikRingkasan from './pages/dashboard/PemilikRingkasan';
 import PencariRingkasan from './pages/dashboard/PencariRingkasan';
+import VerifikasiMitraPage from './pages/mitra/VerifikasiMitraPage';
+import PenghuniSewaPage from './pages/mitra/PenghuniSewaPage';
+import UlasanMitraPage from './pages/mitra/UlasanMitraPage';
+import LanggananMitraPage from './pages/mitra/LanggananMitraPage';
+import PengaturanMitraPage from './pages/mitra/PengaturanMitraPage';
 import AdminDashboard from './pages/admin/AdminDashboard';
 import UsersTab from './pages/admin/UsersTab';
 import KosTab from './pages/admin/KosTab';
@@ -60,6 +65,11 @@ export default function App() {
           <Route path="/dashboard/ringkasan" element={<PemilikRingkasan />} />
           <Route path="/dashboard" element={<PemilikDashboard />} />
           <Route path="/my-kos" element={<PemilikDashboard />} />
+          <Route path="/mitra/verifikasi" element={<VerifikasiMitraPage />} />
+          <Route path="/mitra/penghuni" element={<PenghuniSewaPage />} />
+          <Route path="/mitra/ulasan" element={<UlasanMitraPage />} />
+          <Route path="/mitra/langganan" element={<LanggananMitraPage />} />
+          <Route path="/mitra/pengaturan" element={<PengaturanMitraPage />} />
         </Route>
         <Route element={<ProtectedRoute allowedRoles={['admin']} />}>
           <Route path="/admin" element={<AdminDashboard />} />

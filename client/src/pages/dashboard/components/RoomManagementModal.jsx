@@ -1,8 +1,15 @@
 import { useState, useEffect, useCallback } from 'react';
-import { FiCheck, FiX } from 'react-icons/fi';
+import { FiCheck, FiCopy, FiX } from 'react-icons/fi';
 import api from '../../../services/api';
 import { formatCurrency } from '../../../utils/formatCurrency';
 import { getPhotoUrl } from '../../../utils/imageUrl';
+
+const ROOM_STATUS_META = {
+  available: { label: 'Tersedia', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  booked: { label: 'Dipesan', cls: 'bg-blue-50 text-blue-700 border-blue-200' },
+  occupied: { label: 'Terisi', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
+  inactive: { label: 'Nonaktif', cls: 'bg-slate-100 text-slate-600 border-slate-300' },
+};
 
 export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdated }) {
   const [rooms, setRooms] = useState([]);
@@ -14,9 +21,11 @@ export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdat
   // Form states
   const [formData, setFormData] = useState({
     room_number: '',
+    size: '',
     price: '',
     pay_period: 'bulanan',
     is_available: true,
+    room_status: 'available',
     description: '',
   });
   const [selectedPhotoFile, setSelectedPhotoFile] = useState(null);
@@ -67,9 +76,11 @@ export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdat
     setEditingRoom(null);
     setFormData({
       room_number: '',
+      size: '',
       price: '',
       pay_period: 'bulanan',
       is_available: true,
+      room_status: 'available',
       description: '',
     });
     setSelectedPhotoFile(null);
@@ -80,11 +91,14 @@ export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdat
 
   const handleOpenEditForm = (room) => {
     setEditingRoom(room);
+    const resolvedStatus = room.room_status || (room.is_available ? 'available' : 'occupied');
     setFormData({
       room_number: room.room_number || '',
+      size: room.size || '',
       price: room.price || '',
       pay_period: room.pay_period || 'bulanan',
       is_available: Boolean(room.is_available),
+      room_status: resolvedStatus,
       description: room.description || '',
     });
     setSelectedPhotoFile(null);
@@ -134,6 +148,16 @@ export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdat
     }
   };
 
+  const handleDuplicateRoom = async (room) => {
+    try {
+      await api.post(`/kos/${kos.id}/rooms/${room.id}/duplicate`);
+      refreshRooms();
+      if (onRoomsUpdated) onRoomsUpdated();
+    } catch (err) {
+      alert(err.response?.data?.error || 'Gagal menduplikasi kamar');
+    }
+  };
+
   const handleFormSubmit = async (e) => {
     e.preventDefault();
     setFormError('');
@@ -147,9 +171,11 @@ export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdat
     try {
       const data = new FormData();
       if (formData.room_number) data.append('room_number', formData.room_number.trim());
+      if (formData.size) data.append('size', formData.size.trim());
       data.append('price', parseFloat(formData.price));
       data.append('pay_period', formData.pay_period);
-      data.append('is_available', formData.is_available ? 'true' : 'false');
+      data.append('room_status', formData.room_status);
+      data.append('is_available', formData.room_status === 'available' ? 'true' : 'false');
       if (formData.description) data.append('description', formData.description.trim());
       if (selectedPhotoFile) {
         data.append('photo', selectedPhotoFile);
@@ -232,7 +258,7 @@ export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdat
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Nomor / Nama Kamar
@@ -241,7 +267,20 @@ export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdat
                     type="text"
                     value={formData.room_number}
                     onChange={(e) => setFormData({ ...formData, room_number: e.target.value })}
-                    placeholder="Contoh: Kamar 101, VIP A, Melati 1"
+                    placeholder="Contoh: Kamar 101, VIP A"
+                    className="w-full px-3 py-2 text-sm bg-white rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Ukuran Kamar
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.size}
+                    onChange={(e) => setFormData({ ...formData, size: e.target.value })}
+                    placeholder="Contoh: 3x4 m"
                     className="w-full px-3 py-2 text-sm bg-white rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-600"
                   />
                 </div>
@@ -272,21 +311,26 @@ export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdat
                     onChange={(e) => setFormData({ ...formData, pay_period: e.target.value })}
                     className="w-full px-3 py-2 text-sm bg-white rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-600"
                   >
+                    <option value="harian">Harian</option>
                     <option value="bulanan">Bulanan</option>
                     <option value="tahunan">Tahunan</option>
                   </select>
                 </div>
 
-                <div className="flex items-center pt-6">
-                  <label className="flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-700">
-                    <input
-                      type="checkbox"
-                      checked={formData.is_available}
-                      onChange={(e) => setFormData({ ...formData, is_available: e.target.checked })}
-                      className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
-                    />
-                    <span>Kamar Tersedia untuk Disewa</span>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Status Ketersediaan Kamar (M2.5)
                   </label>
+                  <select
+                    value={formData.room_status}
+                    onChange={(e) => setFormData({ ...formData, room_status: e.target.value, is_available: e.target.value === 'available' })}
+                    className="w-full px-3 py-2 text-sm bg-white rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-600"
+                  >
+                    <option value="available">Tersedia</option>
+                    <option value="booked">Dipesan</option>
+                    <option value="occupied">Terisi</option>
+                    <option value="inactive">Nonaktif</option>
+                  </select>
                 </div>
               </div>
 
@@ -396,21 +440,25 @@ export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdat
                         </div>
                       )}
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <h4 className="text-sm font-bold text-slate-900">
                             {room.room_number || `Kamar #${room.id}`}
                           </h4>
+                          {room.size && (
+                            <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
+                              {room.size}
+                            </span>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleToggleAvailability(room)}
                             className={`text-[10px] font-bold px-2 py-0.5 rounded-full border transition cursor-pointer inline-flex items-center gap-1 ${
-                              room.is_available
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                                : 'bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200'
+                              (ROOM_STATUS_META[room.room_status] || (room.is_available ? ROOM_STATUS_META.available : ROOM_STATUS_META.occupied)).cls
                             }`}
                             title="Klik untuk ubah ketersediaan"
                           >
-                            {room.is_available ? <><FiCheck className="w-3 h-3" /> Tersedia</> : <><FiX className="w-3 h-3" /> Terisi</>}
+                            {room.is_available ? <FiCheck className="w-3 h-3" /> : <FiX className="w-3 h-3" />}
+                            {(ROOM_STATUS_META[room.room_status] || (room.is_available ? ROOM_STATUS_META.available : ROOM_STATUS_META.occupied)).label}
                           </button>
                         </div>
                         <p className="text-xs font-semibold text-emerald-700 mt-0.5">
@@ -428,6 +476,14 @@ export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdat
                     </div>
 
                     <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleDuplicateRoom(room)}
+                        title="Duplikasi kamar (M2.7)"
+                        className="px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50 rounded-lg transition inline-flex items-center gap-1"
+                      >
+                        <FiCopy className="w-3 h-3" /> Duplikat
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleOpenEditForm(room)}

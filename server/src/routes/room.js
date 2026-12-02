@@ -25,8 +25,8 @@ router.post(
     body('price').isFloat({ min: 0 }).withMessage('Harga kamar harus angka positif'),
     body('pay_period')
       .optional()
-      .isIn(['bulanan', 'tahunan'])
-      .withMessage('Periode bayar harus bulanan atau tahunan'),
+      .isIn(['harian', 'bulanan', 'tahunan'])
+      .withMessage('Periode bayar harus harian, bulanan, atau tahunan'),
     body('room_number').optional().trim(),
     body('description').optional().trim(),
     validate,
@@ -48,13 +48,22 @@ router.put(
       .withMessage('Harga kamar harus angka positif'),
     body('pay_period')
       .optional()
-      .isIn(['bulanan', 'tahunan'])
-      .withMessage('Periode bayar harus bulanan atau tahunan'),
+      .isIn(['harian', 'bulanan', 'tahunan'])
+      .withMessage('Periode bayar harus harian, bulanan, atau tahunan'),
     body('room_number').optional().trim(),
     body('description').optional().trim(),
     validate,
   ],
   roomController.updateRoom
+);
+
+// POST /api/kos/:kosId/rooms/:id/duplicate — [pemilik, admin] duplikasi kamar (M2.7)
+router.post(
+  '/:id/duplicate',
+  auth,
+  rbac('pemilik', 'admin'),
+  rbac.requireApproved,
+  roomController.duplicateRoom
 );
 
 // DELETE /api/kos/:kosId/rooms/:id — [pemilik, admin] hapus kamar
