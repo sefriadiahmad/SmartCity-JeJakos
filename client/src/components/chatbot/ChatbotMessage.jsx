@@ -1,46 +1,37 @@
 import { Link } from 'react-router-dom';
-import { FiUser, FiCpu, FiAlertCircle, FiHome } from 'react-icons/fi';
+import { FiUser, FiAlertCircle, FiHome } from 'react-icons/fi';
 import ChatbotKosCard from './ChatbotKosCard';
 
-/**
- * Enhanced markdown-like parser for chatbot text responses:
- * Supports:
- * - Bold: **text**
- * - Markdown links: [Label](/kos/1) or [Label](https://...)
- * - Plain paths: /kos/1
- * - Headers: ### Header
- * - Bulleted lists: - item, * item
- * - Numbered lists: 1. item
- */
-function renderFormattedContent(text) {
+function renderFormattedContent(text, isUser) {
   if (!text) return null;
 
   const lines = text.split('\n');
+  const linkClass = isUser
+    ? 'font-semibold text-[var(--jk-wood-200)] underline underline-offset-2'
+    : 'font-semibold text-[var(--jk-wood-600)] hover:text-[var(--jk-ink)] underline underline-offset-2';
 
   return lines.map((line, lineIdx) => {
     const trimmed = line.trim();
 
-    // Empty lines as vertical space
     if (!trimmed) {
       return <div key={lineIdx} className="h-1.5" />;
     }
 
-    // Markdown Headers (### or ##)
     const headerMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
     if (headerMatch) {
       return (
-        <h4 key={lineIdx} className="font-bold text-slate-900 text-xs sm:text-sm mt-1.5 mb-0.5">
+        <h4
+          key={lineIdx}
+          className={`mt-1.5 mb-0.5 text-xs font-bold sm:text-sm ${
+            isUser ? 'text-white' : 'text-[var(--jk-ink)]'
+          }`}
+        >
           {headerMatch[2]}
         </h4>
       );
     }
 
-    // Parse inline tokens: bold **...**, markdown links [...](...), and /kos/:id
     const parts = [];
-    // Regex for:
-    // 1: \[([^\]]+)\]\(([^)]+)\)  --> markdown link
-    // 2: \*\*([^*]+)\*\*          --> bold
-    // 3: \/kos\/\d+               --> plain kos link
     const inlineRegex = /\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|(\/kos\/\d+)/g;
     let lastIndex = 0;
     let match;
@@ -55,11 +46,7 @@ function renderFormattedContent(text) {
       if (linkText && linkUrl) {
         if (linkUrl.startsWith('/kos/')) {
           parts.push(
-            <Link
-              key={`${lineIdx}-${match.index}`}
-              to={linkUrl}
-              className="text-emerald-700 hover:text-emerald-800 underline font-semibold"
-            >
+            <Link key={`${lineIdx}-${match.index}`} to={linkUrl} className={linkClass}>
               {linkText}
             </Link>
           );
@@ -70,7 +57,7 @@ function renderFormattedContent(text) {
               href={linkUrl}
               target="_blank"
               rel="noreferrer"
-              className="text-emerald-700 hover:text-emerald-800 underline font-semibold"
+              className={linkClass}
             >
               {linkText}
             </a>
@@ -78,17 +65,16 @@ function renderFormattedContent(text) {
         }
       } else if (boldText) {
         parts.push(
-          <strong key={`${lineIdx}-${match.index}`} className="font-bold text-slate-900">
+          <strong
+            key={`${lineIdx}-${match.index}`}
+            className={isUser ? 'font-bold text-white' : 'font-bold text-[var(--jk-ink)]'}
+          >
             {boldText}
           </strong>
         );
       } else if (plainKosLink) {
         parts.push(
-          <Link
-            key={`${lineIdx}-${match.index}`}
-            to={plainKosLink}
-            className="text-emerald-700 hover:text-emerald-800 underline font-semibold"
-          >
+          <Link key={`${lineIdx}-${match.index}`} to={plainKosLink} className={linkClass}>
             {plainKosLink}
           </Link>
         );
@@ -101,21 +87,27 @@ function renderFormattedContent(text) {
       parts.push(line.substring(lastIndex));
     }
 
-    // List item styling
     const isBullet = /^[•\-*]\s/.test(trimmed);
     const isNumbered = /^\d+\.\s/.test(trimmed);
 
     if (isBullet || isNumbered) {
       return (
-        <div key={lineIdx} className="pl-3 relative text-xs sm:text-sm my-0.5 leading-relaxed">
-          <span className="font-extrabold text-emerald-700 mr-1.5 select-none">•</span>
+        <div key={lineIdx} className="relative my-0.5 pl-3 text-xs leading-relaxed sm:text-sm">
+          <span
+            className={`mr-1.5 select-none font-bold ${
+              isUser ? 'text-[var(--jk-wood-200)]' : 'text-[var(--jk-wood-500)]'
+            }`}
+            aria-hidden="true"
+          >
+            •
+          </span>
           {parts}
         </div>
       );
     }
 
     return (
-      <p key={lineIdx} className="text-xs sm:text-sm my-0.5 leading-relaxed">
+      <p key={lineIdx} className="my-0.5 text-xs leading-relaxed sm:text-sm">
         {parts}
       </p>
     );
@@ -129,39 +121,37 @@ export default function ChatbotMessage({ message, onPromptSelect }) {
   const hasKosCards = Array.isArray(message.kos) && message.kos.length > 0;
 
   return (
-    <div className={`flex w-full ${isUser ? 'justify-end' : 'justify-start'} my-2`}>
+    <div className={`my-2 flex w-full ${isUser ? 'justify-end' : 'justify-start'}`}>
       <div
-        className={`flex items-start gap-2.5 max-w-[92%] sm:max-w-[85%] ${
+        className={`flex max-w-[92%] items-start gap-2.5 sm:max-w-[86%] ${
           isUser ? 'flex-row-reverse' : 'flex-row'
         }`}
       >
-        {/* Avatar */}
+        {/* Role indicator without AI-slop robot/CPU glyph */}
         <div
-          className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 mt-0.5 shadow-2xs select-none ${
+          aria-hidden="true"
+          className={`mt-0.5 flex h-8 w-8 shrink-0 select-none items-center justify-center rounded-[10px] text-xs font-bold ${
             isUser
-              ? 'bg-emerald-600 text-white'
-              : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+              ? 'bg-[var(--jk-wood-500)] text-white'
+              : 'border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] text-[var(--jk-sage-700)]'
           }`}
         >
-          {isUser ? <FiUser className="w-4 h-4" /> : <FiCpu className="w-4 h-4" />}
+          {isUser ? <FiUser className="h-4 w-4" /> : 'JJ'}
         </div>
 
-        {/* Bubble & Cards Container */}
-        <div className="flex flex-col space-y-2 overflow-hidden flex-1">
-          {/* Text Bubble */}
+        <div className="flex flex-1 flex-col space-y-2 overflow-hidden">
           <div
-            className={`px-3.5 py-2.5 rounded-2xl shadow-2xs text-xs sm:text-sm leading-relaxed ${
+            className={`rounded-[14px] px-3.5 py-2.5 text-xs leading-relaxed sm:text-sm ${
               isUser
-                ? 'bg-emerald-600 text-white rounded-tr-xs'
-                : 'bg-white text-slate-800 rounded-tl-xs border border-slate-200/90 shadow-xs'
+                ? 'rounded-tr-[4px] bg-[var(--jk-wood-500)] text-white'
+                : 'rounded-tl-[4px] border border-[var(--jk-sage-200)] bg-[var(--jk-sage-100)] text-[var(--jk-ink)]'
             }`}
           >
-            {renderFormattedContent(message.content)}
+            {renderFormattedContent(message.content, isUser)}
 
-            {/* Fallback relaxation note */}
             {message.fallback_applied && message.fallback_reason && (
-              <div className="mt-2.5 pt-2 border-t border-slate-100 text-[11px] text-amber-900 bg-amber-50/90 p-2.5 rounded-xl border border-amber-200/60 leading-normal flex items-start gap-1.5">
-                <FiAlertCircle className="shrink-0 w-4 h-4 text-amber-600 mt-0.5" />
+              <div className="mt-2.5 flex items-start gap-2 rounded-[10px] border border-[var(--jk-warn-fill)]/30 bg-[var(--jk-warn-bg)] p-2.5 text-[11px] leading-normal text-[var(--jk-warn-text)]">
+                <FiAlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <div>
                   <strong>Penyesuaian Kriteria:</strong> {message.fallback_reason}
                 </div>
@@ -169,16 +159,15 @@ export default function ChatbotMessage({ message, onPromptSelect }) {
             )}
           </div>
 
-          {/* Kos Recommendations Cards Section (F-22) */}
           {hasKosCards && (
             <div className="space-y-2 pt-1">
-              <div className="flex items-center justify-between px-1">
-                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                  <FiHome className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Rekomendasi Kos Resmi ({message.kos.length})</span>
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--jk-ink)]">
+                  <FiHome className="h-3.5 w-3.5 text-[var(--jk-sage-600)]" aria-hidden="true" />
+                  <span>Rekomendasi Kos ({message.kos.length})</span>
                 </span>
-                <span className="text-[10px] text-emerald-600 font-semibold bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                  Data Terverifikasi
+                <span className="rounded-full bg-[var(--jk-success-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-success-text)]">
+                  Data Database
                 </span>
               </div>
 
@@ -194,10 +183,9 @@ export default function ChatbotMessage({ message, onPromptSelect }) {
             </div>
           )}
 
-          {/* Timestamp */}
           {message.timestamp && (
             <span
-              className={`text-[10px] text-slate-400 px-1 select-none ${
+              className={`select-none px-1 text-[11px] text-[var(--jk-muted)] ${
                 isUser ? 'text-right' : 'text-left'
               }`}
             >

@@ -1,4 +1,5 @@
-import { BrowserRouter as Router, Outlet, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Link, Outlet, Routes, Route, useLocation } from 'react-router-dom';
+import { MotionConfig } from 'motion/react';
 import Navbar from './components/layout/Navbar';
 import Footer from './components/layout/Footer';
 import DashboardLayout from './components/layout/DashboardLayout';
@@ -26,51 +27,117 @@ import ChatbotWidget from './components/chatbot/ChatbotWidget';
 import { AuthProvider } from './context/AuthContext';
 
 function PublicLayout() {
-  return <div className="flex min-h-screen flex-col bg-[#fffcf7] text-[#18352f]"><Navbar /><main className="flex flex-1 flex-col"><Outlet /></main><Footer /><ChatbotWidget /></div>;
+  const location = useLocation();
+  const isHeroOverlayRoute = location.pathname === '/';
+
+  return (
+    <div className="flex min-h-dvh flex-col bg-[var(--jk-cream-50)] text-[var(--jk-ink)]">
+      <a href="#main-content" className="jk-skip-link">
+        Lewati ke konten utama
+      </a>
+      <Navbar />
+      <main
+        id="main-content"
+        className={`flex flex-1 flex-col ${isHeroOverlayRoute ? '' : 'pt-[5.25rem]'}`}
+      >
+        <Outlet />
+      </main>
+      <Footer />
+      <ChatbotWidget />
+    </div>
+  );
 }
 
 function AuthLayout() {
-  return <div className="flex min-h-screen flex-col bg-slate-50 text-slate-800"><main className="flex flex-1 flex-col"><Outlet /></main></div>;
+  return (
+    <div className="flex min-h-dvh flex-col bg-[var(--jk-cream-50)] text-[var(--jk-ink)]">
+      <a href="#main-content" className="jk-skip-link">
+        Lewati ke formulir
+      </a>
+      <main id="main-content" className="flex flex-1 flex-col">
+        <Outlet />
+      </main>
+    </div>
+  );
+}
+
+function NotFoundPage() {
+  return (
+    <div className="flex min-h-dvh flex-col bg-[var(--jk-cream-50)] text-[var(--jk-ink)]">
+      <Navbar />
+      <main
+        id="main-content"
+        className="flex flex-1 items-center justify-center px-4 pb-16 pt-28 sm:px-6"
+      >
+        <section className="w-full max-w-lg rounded-[18px] border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] p-7 sm:p-10">
+          <p className="jk-label text-[var(--jk-sage-700)]">Kode 404</p>
+          <h1 className="jk-display mt-2 text-3xl font-semibold text-[var(--jk-ink)] sm:text-4xl">
+            Halaman tidak ditemukan.
+          </h1>
+          <p className="mt-3 text-sm leading-relaxed text-[var(--jk-ink-body)]">
+            Tautan yang Anda buka tidak tersedia atau sudah berpindah. Anda dapat kembali ke beranda atau langsung menelusuri daftar kos di Jambi.
+          </p>
+          <div className="mt-7 flex flex-wrap gap-3">
+            <Link to="/" className="jk-btn-primary text-sm">
+              Kembali ke Beranda
+            </Link>
+            <Link to="/kos" className="jk-btn-outline text-sm">
+              Cari Kos di Jambi
+            </Link>
+          </div>
+        </section>
+      </main>
+      <Footer />
+    </div>
+  );
 }
 
 export default function App() {
-  return <AuthProvider><Router><Routes>
-    <Route element={<PublicLayout />}>
-      <Route path="/" element={<HomePage />} />
-      <Route path="/kos" element={<SearchResultsPage />} />
-      <Route path="/kos/:id" element={<KosDetailPage />} />
-    </Route>
-    <Route element={<AuthLayout />}>
-      <Route path="/login" element={<LoginPage />} />
-      <Route path="/register" element={<RegisterPage />} />
-      <Route path="/verify-email" element={<VerifyEmailPage />} />
-    </Route>
-    <Route element={<ProtectedRoute />}>
-      <Route element={<DashboardLayout />}>
-        <Route path="/profile" element={<ProfilePage />} />
-        <Route path="/conversations" element={<ConversationsPage />} />
-        <Route path="/bookings" element={<MyBookingsPage />} />
-        <Route path="/dashboard/search" element={<SearchResultsPage />} />
-        <Route path="/invoices" element={<MyInvoicesPage />} />
-        <Route element={<ProtectedRoute allowedRoles={['pencari']} />}>
-          <Route path="/dashboard/ringkasan-pencari" element={<PencariRingkasan />} />
-        </Route>
-        <Route path="/complaints" element={<ComplaintsPage />} />
-        <Route element={<ProtectedRoute allowedRoles={['pemilik', 'admin']} />}>
-          <Route path="/dashboard/ringkasan" element={<PemilikRingkasan />} />
-          <Route path="/dashboard" element={<PemilikDashboard />} />
-          <Route path="/my-kos" element={<PemilikDashboard />} />
-        </Route>
-        <Route element={<ProtectedRoute allowedRoles={['admin']} />}>
-          <Route path="/admin" element={<AdminDashboard />} />
-          <Route path="/admin/dashboard" element={<AdminDashboard />} />
-          <Route path="/admin/users" element={<UsersTab />} />
-          <Route path="/admin/kos" element={<KosTab />} />
-          <Route path="/admin/rooms" element={<RoomsTab />} />
-          <Route path="/admin/reviews" element={<ReviewsTab />} />
-        </Route>
-      </Route>
-    </Route>
-    <Route path="*" element={<div className="mx-auto max-w-md px-4 py-16 text-center"><h1 className="text-3xl font-bold text-slate-900">404</h1><p className="mt-2 text-sm text-slate-600">Halaman tidak ditemukan.</p></div>} />
-  </Routes></Router></AuthProvider>;
+  return (
+    <MotionConfig reducedMotion="user">
+      <AuthProvider>
+        <Router>
+          <Routes>
+            <Route element={<PublicLayout />}>
+              <Route path="/" element={<HomePage />} />
+              <Route path="/kos" element={<SearchResultsPage />} />
+              <Route path="/kos/:id" element={<KosDetailPage />} />
+            </Route>
+            <Route element={<AuthLayout />}>
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/register" element={<RegisterPage />} />
+              <Route path="/verify-email" element={<VerifyEmailPage />} />
+            </Route>
+            <Route element={<ProtectedRoute />}>
+              <Route element={<DashboardLayout />}>
+                <Route path="/profile" element={<ProfilePage />} />
+                <Route path="/conversations" element={<ConversationsPage />} />
+                <Route path="/bookings" element={<MyBookingsPage />} />
+                <Route path="/dashboard/search" element={<SearchResultsPage />} />
+                <Route path="/invoices" element={<MyInvoicesPage />} />
+                <Route element={<ProtectedRoute allowedRoles={['pencari']} />}>
+                  <Route path="/dashboard/ringkasan-pencari" element={<PencariRingkasan />} />
+                </Route>
+                <Route path="/complaints" element={<ComplaintsPage />} />
+                <Route element={<ProtectedRoute allowedRoles={['pemilik', 'admin']} />}>
+                  <Route path="/dashboard/ringkasan" element={<PemilikRingkasan />} />
+                  <Route path="/dashboard" element={<PemilikDashboard />} />
+                  <Route path="/my-kos" element={<PemilikDashboard />} />
+                </Route>
+                <Route element={<ProtectedRoute allowedRoles={['admin']} />}>
+                  <Route path="/admin" element={<AdminDashboard />} />
+                  <Route path="/admin/dashboard" element={<AdminDashboard />} />
+                  <Route path="/admin/users" element={<UsersTab />} />
+                  <Route path="/admin/kos" element={<KosTab />} />
+                  <Route path="/admin/rooms" element={<RoomsTab />} />
+                  <Route path="/admin/reviews" element={<ReviewsTab />} />
+                </Route>
+              </Route>
+            </Route>
+            <Route path="*" element={<NotFoundPage />} />
+          </Routes>
+        </Router>
+      </AuthProvider>
+    </MotionConfig>
+  );
 }

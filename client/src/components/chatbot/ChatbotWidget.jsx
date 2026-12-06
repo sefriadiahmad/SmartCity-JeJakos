@@ -1,32 +1,30 @@
 import { useState, useEffect, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   FiMessageCircle,
   FiRefreshCw,
   FiSend,
   FiX,
   FiAlertTriangle,
-  FiBookOpen,
-  FiUser,
-  FiMapPin,
-  FiDollarSign,
 } from 'react-icons/fi';
 import useAuth from '../../hooks/useAuth';
 import api from '../../services/api';
+import { JK_MOTION } from '../../lib/gsap';
 import ChatbotMessage from './ChatbotMessage';
 
 const QUICK_PROMPTS = [
-  { text: 'Kos dekat UNJA Mendalo', icon: FiBookOpen },
-  { text: 'Kos putri ada WiFi & AC', icon: FiUser },
-  { text: 'Kos dekat UIN STS', icon: FiMapPin },
-  { text: 'Kos murah budget 600rb', icon: FiDollarSign },
+  'Kos dekat UNJA Mendalo',
+  'Kos putri ada WiFi & AC',
+  'Kos dekat UIN STS',
+  'Kos murah budget 600rb',
 ];
 
 const INITIAL_GREETING = {
   id: 'init-greeting',
   role: 'assistant',
   content:
-    'Halo! Saya Asisten Virtual JeJakos.\nSaya siap membantu Anda menemukan kos idaman di Provinsi Jambi. Mau cari kos putra, putri, atau campur? Di area kampus mana dan berapa perkiraan budget Anda?',
+    'Halo! Saya Asisten Virtual JeJakos.\nSaya siap membantu Anda menemukan kos di Provinsi Jambi berdasarkan data yang tersedia di platform. Mau cari kos putra, putri, atau campur? Di area kampus mana dan berapa perkiraan anggaran Anda?',
   timestamp: 'Baru saja',
   kos: [],
 };
@@ -44,51 +42,82 @@ function createUniqueId(prefix) {
 
 export default function ChatbotWidget({ defaultOpen = false }) {
   const { user } = useAuth();
+  const location = useLocation();
+  const shouldReduceMotion = useReducedMotion();
+  const isKosDetailRoute = /^\/kos\/[^/]+/.test(location.pathname);
   const [isOpen, setIsOpen] = useState(defaultOpen);
+  const [fabSuppressed, setFabSuppressed] = useState(false);
   const [inputMessage, setInputMessage] = useState('');
   const [messages, setMessages] = useState([INITIAL_GREETING]);
   const [loading, setLoading] = useState(false);
-  const [quota, setQuota] = useState(null); // { used: 0, limit: 20, remaining: 20 }
+  const [quota, setQuota] = useState(null);
   const [sessionId, setSessionId] = useState(() => {
-    return (
-      sessionStorage.getItem('jejakos_chat_session') ||
-      createUniqueId('ses')
-    );
+    return sessionStorage.getItem('jejakos_chat_session') || createUniqueId('ses');
   });
   const [errorMsg, setErrorMsg] = useState(null);
 
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
+  const launcherRef = useRef(null);
 
-  // Sync session id in sessionStorage
   useEffect(() => {
     sessionStorage.setItem('jejakos_chat_session', sessionId);
   }, [sessionId]);
 
-  // Listen to external open events (e.g. from homepage banner button)
   useEffect(() => {
-    const handleExternalOpen = () => {
+    const handleExternalOpen = (event) => {
       setIsOpen(true);
+      const initialPrompt = event?.detail?.prompt;
+      if (initialPrompt && typeof initialPrompt === 'string') {
+        setInputMessage(initialPrompt);
+      }
     };
     window.addEventListener('open-chatbot', handleExternalOpen);
+    const handleFabVisibility = (event) => {
+      setFabSuppressed(Boolean(event?.detail?.hidden));
+    };
+    window.addEventListener('jejakos-fab-visibility', handleFabVisibility);
     return () => {
       window.removeEventListener('open-chatbot', handleExternalOpen);
+      window.removeEventListener('jejakos-fab-visibility', handleFabVisibility);
     };
   }, []);
 
-  // Auto-scroll on new message
   useEffect(() => {
     if (isOpen) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      messagesEndRef.current?.scrollIntoView({
+        behavior: shouldReduceMotion ? 'auto' : 'smooth',
+      });
     }
-  }, [messages, loading, isOpen]);
+  }, [messages, loading, isOpen, shouldReduceMotion]);
 
-  // Focus input when opened
+  // Focus input on open and allow Escape dismiss with focus return (R-32)
   useEffect(() => {
-    if (isOpen) {
-      setTimeout(() => inputRef.current?.focus(), 150);
-    }
+    if (!isOpen) return;
+
+    const focusTimer = window.setTimeout(() => {
+      inputRef.current?.focus();
+    }, 120);
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setIsOpen(false);
+        window.setTimeout(() => launcherRef.current?.focus(), 40);
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isOpen]);
+
+  const handleClose = () => {
+    setIsOpen(false);
+    window.setTimeout(() => launcherRef.current?.focus(), 40);
+  };
 
   const handleResetSession = () => {
     const newSession = createUniqueId('ses');
@@ -110,7 +139,6 @@ export default function ChatbotWidget({ defaultOpen = false }) {
     setInputMessage('');
 
     const nowStr = getNowTimeString();
-
     const userMsg = {
       id: createUniqueId('usr'),
       role: 'user',
@@ -123,7 +151,6 @@ export default function ChatbotWidget({ defaultOpen = false }) {
     setLoading(true);
 
     try {
-      // Format history payload for backend
       const historyPayload = newHistory
         .filter((m) => m.id !== 'init-greeting')
         .slice(-5)
@@ -190,193 +217,219 @@ export default function ChatbotWidget({ defaultOpen = false }) {
 
   return (
     <>
-      {/* Floating Action Button (F-19) */}
-      {!isOpen && (
-        <button
-          type="button"
-          onClick={() => setIsOpen(true)}
-          aria-label="Buka Chatbot Tanya JeJakos"
-          className="group fixed bottom-5 right-5 z-40 flex h-15 w-15 items-center justify-center rounded-[1.35rem] border border-white/20 bg-slate-950 text-white shadow-[0_18px_45px_-15px_rgba(5,150,105,0.75)] transition duration-300 hover:-translate-y-1 hover:bg-emerald-700 hover:shadow-[0_22px_50px_-15px_rgba(5,150,105,0.9)] focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 motion-safe:animate-[chatbot-launch_.55s_cubic-bezier(.16,1,.3,1)_both] sm:bottom-6 sm:right-6"
-        >
-          <span className="absolute -inset-1 rounded-[1.6rem] border border-emerald-400/50 motion-safe:animate-[chatbot-ring_2.6s_ease-out_infinite]" />
-          <FiMessageCircle className="relative h-7 w-7 transition-transform duration-300 group-hover:scale-110" />
-          <span className="absolute -right-1 -top-1 flex h-4 w-4 rounded-full border-2 border-white bg-emerald-400" />
-          <span className="pointer-events-none absolute right-full mr-3 hidden whitespace-nowrap rounded-lg bg-slate-950 px-3 py-1.5 text-xs font-bold text-white opacity-0 shadow-lg transition group-hover:opacity-100 md:block">
-            Tanya JeJakos
-          </span>
-        </button>
-      )}
-
-      {/* Chatbot Window Overlay (Design §5.2 line 503: Full-screen mobile, floating panel on md:) */}
-      {isOpen && (
-        <div className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-white motion-safe:animate-[chatbot-panel-in_.35s_cubic-bezier(.16,1,.3,1)_both] md:inset-auto md:bottom-6 md:right-6 md:h-[620px] md:w-[410px] md:rounded-3xl md:border md:border-slate-200 md:shadow-2xl">
-          {/* Header */}
-          <div className="bg-gradient-to-r from-emerald-800 via-teal-800 to-slate-900 text-white px-4 py-3.5 flex items-center justify-between shrink-0 shadow-sm">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center border border-white/20">
-                <FiMessageCircle className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold flex items-center gap-1.5 leading-tight">
-                  Tanya JeJakos
-                <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 motion-safe:animate-pulse" />
-                </h3>
-                <p className="text-[11px] text-emerald-200/90 leading-tight">
-                  Asisten Cerdas Rekomendasi Kos Jambi
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={handleResetSession}
-                title="Mulai percakapan baru"
-                className="flex items-center gap-1 p-1.5 rounded-lg text-emerald-200 hover:text-white hover:bg-white/10 transition cursor-pointer text-xs"
-              >
-                <FiRefreshCw className="h-3.5 w-3.5" /> Baru
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsOpen(false)}
-                title="Tutup chatbot"
-                aria-label="Tutup chatbot"
-                className="p-1.5 rounded-lg text-emerald-200 hover:text-white hover:bg-white/10 transition cursor-pointer"
-              >
-                <FiX className="h-5 w-5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Quota Banner */}
-          {user && quota && (
-            <div className="bg-emerald-50/90 border-b border-emerald-100 px-3.5 py-1 text-[11px] text-emerald-800 flex items-center justify-between">
-              <span>Kuotaku Hari Ini:</span>
-              <span className="font-semibold">
-                {quota.remaining} / {quota.limit} pesan tersisa
-              </span>
-            </div>
-          )}
-
-          {/* Messages Scroll Area */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50/50">
-            {messages.map((msg) => (
-              <ChatbotMessage
-                key={msg.id}
-                message={msg}
-                onPromptSelect={handleSendMessage}
-              />
-            ))}
-
-            {/* Quick Suggestion Chips (when only initial message is present) */}
-            {messages.length === 1 && (
-              <div className="pt-2 pb-1 space-y-1.5">
-                <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block px-1">
-                  Pilihan Cepat:
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {QUICK_PROMPTS.map((prompt, idx) => {
-                    const Icon = prompt.icon;
-                    return (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => handleSendMessage(prompt.text)}
-                        className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 hover:border-emerald-500 hover:text-emerald-700 hover:bg-emerald-50/50 text-xs transition shadow-2xs text-left inline-flex items-center gap-1.5"
-                      >
-                        <Icon className="w-3 h-3 text-emerald-600 shrink-0" />
-                        <span>{prompt.text}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Loading Indicator */}
-            {loading && (
-              <div className="flex items-center gap-2 text-slate-500 text-xs py-2 pl-2">
-                <div className="w-6 h-6 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                  <FiMessageCircle className="h-3.5 w-3.5" />
-                </div>
-                <div className="bg-slate-100 px-3.5 py-2 rounded-2xl rounded-tl-xs flex items-center gap-1.5 border border-slate-200/80">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce" />
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce [animation-delay:0.2s]" />
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce [animation-delay:0.4s]" />
-                  <span className="text-[11px] text-slate-500 ml-1">Mencari data kos...</span>
-                </div>
-              </div>
-            )}
-
-            {/* Error Message */}
-            {errorMsg && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-start gap-2">
-                <FiAlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                <div className="flex-1">
-                  <p>{errorMsg}</p>
-                  {!user && (
-                    <Link
-                      to="/login"
-                      className="inline-block mt-2 font-bold text-emerald-700 underline"
-                    >
-                      Masuk ke Akun Sekarang →
-                    </Link>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <div ref={messagesEndRef} />
-          </div>
-
-          {/* Guest Login Callout inside Widget if not logged in */}
-          {!user && (
-            <div className="bg-amber-50 border-t border-amber-200 px-3.5 py-2 text-xs text-amber-800 flex items-center justify-between">
-              <span>Masuk untuk mengirim pesan ke Tanya JeJakos</span>
-              <Link
-                to="/login"
-                className="px-2.5 py-1 rounded-md bg-amber-600 text-white font-bold text-[11px] hover:bg-amber-700 transition"
-              >
-                Masuk
-              </Link>
-            </div>
-          )}
-
-          {/* Input Footer */}
-          <form
-            onSubmit={handleSubmit}
-            className="p-3 bg-white border-t border-slate-200/80 shrink-0"
+      {/* Floating launcher button without endless pulse loops (R-19); smart-hides over inline chatbot band */}
+      <AnimatePresence>
+        {!isOpen && !fabSuppressed && (
+          <motion.button
+            ref={launcherRef}
+            key="chatbot-launcher"
+            type="button"
+            onClick={() => setIsOpen(true)}
+            aria-label="Buka Asisten Tanya JeJakos"
+            initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 14, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.94 }}
+            whileTap={shouldReduceMotion ? undefined : { scale: 0.97 }}
+            transition={shouldReduceMotion ? { duration: 0 } : JK_MOTION.spring}
+            className={`fixed bottom-5 right-5 z-40 min-h-12 items-center gap-2.5 rounded-[14px] border border-[var(--jk-cream-50)]/20 bg-[var(--jk-wood-500)] px-4 py-3 text-sm font-bold text-white shadow-[var(--jk-shadow-overlay)] hover:bg-[var(--jk-wood-600)] sm:bottom-6 sm:right-6 ${
+              isKosDetailRoute ? 'hidden lg:inline-flex' : 'inline-flex'
+            }`}
           >
-            <div className="flex items-center gap-2">
-              <input
-                ref={inputRef}
-                type="text"
-                value={inputMessage}
-                onChange={(e) => setInputMessage(e.target.value)}
-                onKeyDown={handleKeyDown}
-                disabled={loading || !user}
-                placeholder={
-                  !user
-                    ? 'Silakan masuk akun terlebih dahulu...'
-                    : 'Ketik kriteria kos (misal: kos putri UNJA < 700rb)...'
-                }
-                className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:outline-hidden focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition disabled:opacity-60"
-              />
-              <button
-                type="submit"
-                disabled={!inputMessage.trim() || loading || !user}
-                aria-label="Kirim Pesan"
-                className="p-2.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition shrink-0 cursor-pointer shadow-xs"
-              >
-                <FiSend className="h-4 w-4" />
-              </button>
+            <FiMessageCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">Tanya JeJakos</span>
+          </motion.button>
+        )}
+      </AnimatePresence>
+
+      {/* Chatbot panel overlay */}
+      <AnimatePresence>
+        {isOpen && (
+          <motion.section
+            key="chatbot-panel"
+            role="dialog"
+            aria-label="Asisten Tanya JeJakos"
+            initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 20, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 14, scale: 0.97 }}
+            transition={
+              shouldReduceMotion
+                ? { duration: 0 }
+                : { duration: 0.24, ease: JK_MOTION.easeStandard }
+            }
+            className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-[var(--jk-cream-50)] text-[var(--jk-ink)] md:inset-auto md:bottom-6 md:right-6 md:h-[620px] md:w-[410px] md:rounded-[18px] md:border md:border-[var(--jk-sage-border)] md:shadow-[var(--jk-shadow-overlay)]"
+          >
+            {/* Header in solid deep sage */}
+            <div className="flex shrink-0 items-center justify-between gap-3 bg-[var(--jk-sage-900)] px-4 py-3.5 text-[var(--jk-cream-50)]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[var(--jk-sage-700)] text-[var(--jk-cream-50)]">
+                  <FiMessageCircle className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="truncate text-sm font-bold leading-tight text-[var(--jk-cream-50)]">
+                    Tanya JeJakos
+                  </h2>
+                  <p className="truncate text-[11px] leading-tight text-[var(--jk-sage-200)]">
+                    Asisten pencarian kos Jambi
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleResetSession}
+                  aria-label="Mulai percakapan baru"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-[10px] px-2.5 text-xs font-semibold text-[var(--jk-sage-200)] hover:bg-[var(--jk-sage-700)] hover:text-[var(--jk-cream-50)] focus-visible:outline-[var(--jk-cream-50)]"
+                >
+                  <FiRefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Baru</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  aria-label="Tutup chatbot"
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[10px] text-[var(--jk-sage-200)] hover:bg-[var(--jk-sage-700)] hover:text-[var(--jk-cream-50)] focus-visible:outline-[var(--jk-cream-50)]"
+                >
+                  <FiX className="h-5 w-5" aria-hidden="true" />
+                </button>
+              </div>
             </div>
-            <p className="text-[10px] text-slate-400 mt-1.5 text-center">
-              Didukung Google Gemini & data resmi database JeJakos
-            </p>
-          </form>
-        </div>
-      )}
+
+            {/* Quota banner */}
+            {user && quota && (
+              <div className="flex items-center justify-between border-b border-[var(--jk-sage-200)] bg-[var(--jk-sage-50)] px-4 py-1.5 text-xs text-[var(--jk-sage-700)]">
+                <span>Kuota hari ini</span>
+                <span className="jk-tabular font-bold">
+                  {quota.remaining} / {quota.limit} pesan tersisa
+                </span>
+              </div>
+            )}
+
+            {/* Messages scroll canvas */}
+            <div className="flex-1 space-y-3 overflow-y-auto bg-[var(--jk-cream-50)] p-4">
+              {messages.map((msg) => (
+                <ChatbotMessage
+                  key={msg.id}
+                  message={msg}
+                  onPromptSelect={handleSendMessage}
+                />
+              ))}
+
+              {/* Quick suggestion prompts */}
+              {messages.length === 1 && (
+                <div className="space-y-2 pb-1 pt-2">
+                  <span className="block px-0.5 text-xs font-bold text-[var(--jk-muted)]">
+                    Contoh pencarian cepat
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {QUICK_PROMPTS.map((promptText) => (
+                      <button
+                        key={promptText}
+                        type="button"
+                        onClick={() => handleSendMessage(promptText)}
+                        className="min-h-10 rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-100)] px-3 py-1.5 text-left text-xs font-semibold text-[var(--jk-ink)] hover:border-[var(--jk-sage-border)] hover:bg-[var(--jk-sage-50)]"
+                      >
+                        {promptText}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Calm loading state without bouncing dots */}
+              {loading && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-center gap-2.5 rounded-[12px] border border-[var(--jk-sage-200)] bg-[var(--jk-sage-50)] px-3.5 py-2.5 text-xs font-semibold text-[var(--jk-sage-700)]"
+                >
+                  <span
+                    className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-[var(--jk-sage-600)] border-t-transparent"
+                    aria-hidden="true"
+                  />
+                  <span>Mencari data kos di database JeJakos...</span>
+                </div>
+              )}
+
+              {/* Error alert */}
+              {errorMsg && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2.5 rounded-[12px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] p-3 text-xs text-[var(--jk-danger-text)]"
+                >
+                  <FiAlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <div className="flex-1">
+                    <p className="font-medium">{errorMsg}</p>
+                    {!user && (
+                      <Link
+                        to="/login"
+                        onClick={handleClose}
+                        className="mt-2 inline-block font-bold text-[var(--jk-wood-600)] underline underline-offset-4"
+                      >
+                        Masuk ke Akun Sekarang
+                      </Link>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div ref={messagesEndRef} />
+            </div>
+
+            {/* Guest login callout */}
+            {!user && (
+              <div className="flex items-center justify-between gap-3 border-t border-[var(--jk-cream-300)] bg-[var(--jk-warn-bg)] px-4 py-2.5 text-xs text-[var(--jk-warn-text)]">
+                <span className="font-medium">Masuk untuk mengirim pesan ke Tanya JeJakos</span>
+                <Link
+                  to="/login"
+                  onClick={handleClose}
+                  className="inline-flex min-h-9 shrink-0 items-center rounded-[10px] bg-[var(--jk-wood-500)] px-3 py-1.5 text-xs font-bold text-white hover:bg-[var(--jk-wood-600)]"
+                >
+                  Masuk
+                </Link>
+              </div>
+            )}
+
+            {/* Input footer */}
+            <form
+              onSubmit={handleSubmit}
+              className="shrink-0 border-t border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-3"
+            >
+              <div className="flex items-center gap-2">
+                <label htmlFor="chatbot-message-input" className="sr-only">
+                  Tulis kriteria kos yang dicari
+                </label>
+                <input
+                  id="chatbot-message-input"
+                  ref={inputRef}
+                  type="text"
+                  value={inputMessage}
+                  onChange={(e) => setInputMessage(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  disabled={loading || !user}
+                  placeholder={
+                    !user
+                      ? 'Masuk akun terlebih dahulu...'
+                      : 'Tulis kriteria (contoh: kos putri dekat UNJA < 700rb)'
+                  }
+                  className="min-h-11 flex-1 rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3.5 py-2 text-xs text-[var(--jk-ink)] placeholder:text-[var(--jk-muted)] disabled:opacity-60 sm:text-sm"
+                />
+                <button
+                  type="submit"
+                  disabled={!inputMessage.trim() || loading || !user}
+                  aria-label="Kirim pesan"
+                  className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-[10px] bg-[var(--jk-wood-500)] text-white hover:bg-[var(--jk-wood-600)] disabled:bg-[var(--jk-cream-200)] disabled:text-[var(--jk-muted)]"
+                >
+                  <FiSend className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+              <p className="mt-1.5 text-center text-[11px] text-[var(--jk-muted)]">
+                Rekomendasi berdasarkan data resmi database JeJakos
+              </p>
+            </form>
+          </motion.section>
+        )}
+      </AnimatePresence>
     </>
   );
 }

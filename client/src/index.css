@@ -2,186 +2,397 @@
 @import "leaflet/dist/leaflet.css";
 
 :root {
-  --jk-ink: #18352f;
-  --jk-forest: #1f6b58;
-  --jk-leaf: #78a96b;
-  --jk-sand: #f5efe4;
-  --jk-clay: #c9784a;
-  --jk-mist: #e6eee9;
-  --jk-paper: #fffcf7;
-  --jk-muted: #60736d;
-  --jk-border: #dce7e1;
-  --jk-danger: #b84c4c;
-  --jk-surface: #f5f7f3;
-  --jk-chart-1: #1f6b58;
-  --jk-chart-2: #c9784a;
-  --jk-chart-3: #78a96b;
-  --jk-chart-4: #4a7c9b;
-  --jk-badge-putra: #1f6b58;
-  --jk-badge-putri: #c9784a;
-  --jk-badge-campur: #18352f;
-  --jk-rating: #d4860b;
-  --jk-rating-bg: #fef6e6;
-  --font-display: 'DM Serif Display', Georgia, serif;
-  --jk-radius-card: 20px;
-  --jk-radius-control: 14px;
-  --jk-shadow-card: 0 14px 32px -24px rgba(24, 53, 47, 0.42);
-  --jk-shadow-float: 0 20px 48px -28px rgba(24, 53, 47, 0.5);
+  /* 60% Cream: primary reading canvas and warm surfaces */
+  --jk-cream-50: #FBF7F0;
+  --jk-cream-100: #F4EDE1;
+  --jk-cream-200: #EAE0CE;
+  --jk-cream-300: #DDD0B8;
+  --jk-cream-border: #8A7960;
+
+  /* 30% Sage Green: structural panels, filter rails, sidebars, footer */
+  --jk-sage-50: #EEF2E9;
+  --jk-sage-100: #DFE7D7;
+  --jk-sage-200: #C8D6BC;
+  --jk-sage-border: #6F8360;
+  --jk-sage-500: #5E7A4B;
+  --jk-sage-600: #465E37;
+  --jk-sage-700: #354929;
+  --jk-sage-900: #1F2D1A;
+
+  /* 10% Wood Brown: measured accent for primary CTAs, prices, frames, active indicators */
+  --jk-wood-200: #E5D2BC;
+  --jk-wood-400: #9E6B3E;
+  --jk-wood-500: #7E4F29;
+  --jk-wood-600: #633B1C;
+
+  /* Ink & supporting text (all verified >= 4.5:1 WCAG AA on cream & sage-100) */
+  --jk-ink: #2E2218;
+  --jk-ink-body: #3F3328;
+  --jk-muted: #4F5E46;
+
+  /* Semantic status tokens (always pair with text + icon) */
+  --jk-success-bg: #E6EFE0;
+  --jk-success-text: #2E5422;
+  --jk-warn-bg: #FBF3E0;
+  --jk-warn-text: #7C4D0B;
+  --jk-warn-fill: #965E10;
+  --jk-danger-bg: #FCEEEB;
+  --jk-danger-text: #8F2D24;
+  --jk-danger-fill: #A63429;
+  --jk-info-bg: #EBF1F2;
+  --jk-info-text: #2B545E;
+  --jk-info-fill: #346470;
+
+  /* Harmonized chart palette (verified >= 3:1 against cream-50) */
+  --jk-chart-1: #465E37;
+  --jk-chart-2: #7E4F29;
+  --jk-chart-3: #5E7A4B;
+  --jk-chart-4: #346470;
+  --jk-chart-5: #965E10;
+  --jk-chart-6: #A63429;
+
+  /* Backward-compatibility aliases for Phase 2 dashboard views */
+  --jk-paper: var(--jk-cream-50);
+  --jk-sand: var(--jk-cream-100);
+  --jk-mist: var(--jk-sage-100);
+  --jk-surface: var(--jk-cream-50);
+  --jk-forest: var(--jk-sage-600);
+  --jk-leaf: var(--jk-sage-500);
+  --jk-clay: var(--jk-wood-500);
+  --jk-border: var(--jk-cream-300);
+  --jk-danger: var(--jk-danger-fill);
+  --jk-badge-putra: var(--jk-sage-600);
+  --jk-badge-putri: var(--jk-wood-500);
+  --jk-badge-campur: var(--jk-ink);
+  --jk-rating: var(--jk-warn-text);
+  --jk-rating-bg: var(--jk-warn-bg);
+
+  /* Typography */
+  --font-display: 'Fraunces', Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+
+  /* Organic Warm Radii */
+  --jk-radius-sm: 10px;
+  --jk-radius-md: 14px;
+  --jk-radius-lg: 18px;
+  --jk-radius-pill: 9999px;
+  --jk-radius-card: var(--jk-radius-md);
+  --jk-radius-control: var(--jk-radius-sm);
+
+  /* Selective Elevation (used only on lifted panels, popovers, modals) */
+  --jk-shadow-lift: 0 12px 28px -16px rgba(46, 34, 24, 0.16);
+  --jk-shadow-overlay: 0 24px 48px -20px rgba(46, 34, 24, 0.24);
+  --jk-shadow-card: 0 10px 24px -18px rgba(46, 34, 24, 0.14);
+  --jk-shadow-float: var(--jk-shadow-overlay);
+
+  /* Motion tokens */
+  --jk-duration-fast: 160ms;
+  --jk-duration-standard: 280ms;
+  --jk-duration-enter: 520ms;
+  --jk-ease-standard: cubic-bezier(0.22, 0.61, 0.36, 1);
+
   color-scheme: light;
 }
 
-html, body, #root {
-  min-height: 100vh;
-  margin: 0;
-  padding: 0;
-  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  background: var(--jk-paper);
-  color: var(--jk-ink);
-}
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100dvh;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    background-color: var(--jk-cream-50);
+    color: var(--jk-ink);
+  }
 
-body {
-  text-rendering: optimizeLegibility;
-}
+  body {
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
+  }
 
-button, a, input, select, textarea {
-  transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
-}
+  /* R-39: explicit pointer affordance on enabled interactive controls */
+  a[href],
+  button:not(:disabled),
+  summary,
+  select:not(:disabled),
+  label[for],
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  [role="switch"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
 
-@media (prefers-reduced-motion: reduce) {
-  button, a, input, select, textarea {
-    transition: none;
+  button:disabled,
+  input:disabled,
+  select:disabled,
+  textarea:disabled,
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    transition:
+      color var(--jk-duration-fast) var(--jk-ease-standard),
+      background-color var(--jk-duration-fast) var(--jk-ease-standard),
+      border-color var(--jk-duration-fast) var(--jk-ease-standard),
+      box-shadow var(--jk-duration-fast) var(--jk-ease-standard);
+  }
+
+  /* R-32: high-contrast wood focus indicator across all surfaces */
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  summary:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 3px solid var(--jk-wood-500);
+    outline-offset: 3px;
+  }
+
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    border-color: var(--jk-wood-500);
+    box-shadow: 0 0 0 3px rgba(126, 79, 41, 0.22);
   }
 }
-button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
-  outline: 3px solid #c9784a;
-  outline-offset: 3px;
+
+/* Skip link for keyboard navigation */
+.jk-skip-link {
+  position: fixed;
+  left: 1rem;
+  top: -4rem;
+  z-index: 100;
+  border-radius: var(--jk-radius-sm);
+  background-color: var(--jk-wood-500);
+  color: #ffffff;
+  padding: 0.625rem 1rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: var(--jk-shadow-overlay);
 }
 
-input:focus-visible, select:focus-visible, textarea:focus-visible {
-  box-shadow: 0 0 0 3px rgba(201, 120, 74, 0.28);
+.jk-skip-link:focus-visible {
+  top: 1rem;
 }
 
+/* Typography utilities */
+.jk-display {
+  font-family: var(--font-display);
+  font-variation-settings: "SOFT" 50;
+}
+
+.jk-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle paper grain texture for structural surfaces */
+.jk-paper-surface {
+  background-image: radial-gradient(rgba(46, 34, 24, 0.03) 1px, transparent 0);
+  background-size: 20px 20px;
+}
+
+/* Shared surface utilities (also preserves compatibility for Phase 2 dashboards) */
 .jk-card {
-  border: 1px solid var(--jk-border);
-  border-radius: var(--jk-radius-card);
-  background: var(--jk-paper);
-  box-shadow: var(--jk-shadow-card);
+  border: 1px solid var(--jk-cream-300);
+  border-radius: var(--jk-radius-md);
+  background-color: var(--jk-cream-50);
+}
+
+.jk-card-lifted {
+  border: 1px solid var(--jk-cream-300);
+  border-radius: var(--jk-radius-lg);
+  background-color: var(--jk-cream-50);
+  box-shadow: var(--jk-shadow-lift);
+}
+
+.jk-card-interactive {
+  transition:
+    border-color var(--jk-duration-fast) var(--jk-ease-standard),
+    box-shadow var(--jk-duration-fast) var(--jk-ease-standard),
+    transform var(--jk-duration-fast) var(--jk-ease-standard);
 }
 
 .jk-card-interactive:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--jk-shadow-float);
+  border-color: var(--jk-sage-border);
+  box-shadow: var(--jk-shadow-lift);
 }
 
 .jk-label {
-  color: var(--jk-forest);
-  font-size: 0.6875rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  line-height: 1rem;
-  text-transform: uppercase;
+  color: var(--jk-sage-600);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 1.4;
 }
 
 .jk-badge {
-  font-size: 0.625rem;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  padding: 2px 8px;
-  border-radius: 6px;
-  color: #fff;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 2px 9px;
+  border-radius: var(--jk-radius-pill);
+  color: #ffffff;
 }
 
 .jk-stat-card {
-  border: 1px solid var(--jk-border);
-  border-radius: var(--jk-radius-card);
-  background: var(--jk-paper);
-  box-shadow: var(--jk-shadow-card);
+  border: 1px solid var(--jk-cream-300);
+  border-radius: var(--jk-radius-md);
+  background-color: var(--jk-cream-50);
   padding: 1rem;
 }
 
-.jk-stat-card:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--jk-shadow-float);
-}
-
 .jk-table-header {
-  background: var(--jk-mist);
+  background-color: var(--jk-sage-50);
   color: var(--jk-muted);
-  font-size: 0.625rem;
+  font-size: 0.6875rem;
   font-weight: 700;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
 }
 
 .jk-chart-card {
-  border: 1px solid var(--jk-border);
-  border-radius: var(--jk-radius-card);
-  background: var(--jk-paper);
-  box-shadow: var(--jk-shadow-card);
+  border: 1px solid var(--jk-cream-300);
+  border-radius: var(--jk-radius-md);
+  background-color: var(--jk-cream-50);
   padding: 1.25rem;
 }
 
+/* Primary & secondary button primitives */
+.jk-btn-primary {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: var(--jk-radius-sm);
+  background-color: var(--jk-wood-500);
+  color: #ffffff;
+  font-weight: 700;
+  padding: 0.625rem 1.25rem;
+}
+
+.jk-btn-primary:hover:not(:disabled) {
+  background-color: var(--jk-wood-600);
+}
+
+.jk-btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.jk-btn-primary:disabled {
+  background-color: var(--jk-cream-200);
+  color: var(--jk-muted);
+}
+
+.jk-btn-secondary {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: var(--jk-radius-sm);
+  background-color: var(--jk-sage-600);
+  color: #ffffff;
+  font-weight: 700;
+  padding: 0.625rem 1.25rem;
+}
+
+.jk-btn-secondary:hover:not(:disabled) {
+  background-color: var(--jk-sage-700);
+}
+
+.jk-btn-secondary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.jk-btn-outline {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: var(--jk-radius-sm);
+  border: 1px solid var(--jk-cream-border);
+  background-color: var(--jk-cream-50);
+  color: var(--jk-ink);
+  font-weight: 700;
+  padding: 0.625rem 1.125rem;
+}
+
+.jk-btn-outline:hover:not(:disabled) {
+  background-color: var(--jk-sage-50);
+  border-color: var(--jk-sage-border);
+}
+
+.jk-btn-outline:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* Leaflet map overrides aligned with warm cream/sage/wood tokens */
+.leaflet-container {
+  font-family: var(--font-sans);
+  background-color: var(--jk-sage-50);
+}
+
+/* Warm archival desaturation so OSM tiles harmonize with Cream/Sage/Wood */
+.jk-map-warm .leaflet-tile-pane {
+  filter: sepia(0.22) saturate(0.75) hue-rotate(-8deg) brightness(1.01) contrast(0.96);
+}
+
+.leaflet-popup-content-wrapper {
+  border-radius: var(--jk-radius-md);
+  border: 1px solid var(--jk-cream-border);
+  background-color: var(--jk-cream-50);
+  color: var(--jk-ink);
+  padding: 4px;
+  box-shadow: var(--jk-shadow-overlay);
+}
+
+.leaflet-popup-tip {
+  background-color: var(--jk-cream-50);
+}
+
+.leaflet-popup-content {
+  margin: 8px 10px;
+  line-height: 1.45;
+}
+
+.leaflet-popup-close-button {
+  color: var(--jk-ink) !important;
+  font-size: 18px !important;
+  width: 28px !important;
+  height: 28px !important;
+}
+
+.custom-kos-marker,
+.custom-landmark-marker {
+  background: transparent !important;
+  border: none !important;
+}
+
+/* R-39: global reduced motion safeguard */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
-}
 
-/* Leaflet map overrides */
-.leaflet-popup-content-wrapper {
-  border-radius: 1rem;
-  padding: 4px;
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
-}
-.leaflet-popup-content {
-  margin: 8px 10px;
-  line-height: 1.4;
-}
-.custom-kos-marker, .custom-landmark-marker {
-  background: transparent !important;
-  border: none !important;
-}
-
-@keyframes auth-rise {
-  from { opacity: 0; transform: translateY(20px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes auth-zoom {
-  from { transform: scale(1.04); }
-  to { transform: scale(1); }
-}
-
-@keyframes chatbot-launch {
-  from { opacity: 0; transform: translateY(20px) scale(.8); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-@keyframes chatbot-ring {
-  0%, 20% { opacity: 0; transform: scale(.88); }
-  45% { opacity: .7; }
-  100% { opacity: 0; transform: scale(1.3); }
-}
-
-@keyframes chatbot-panel-in {
-  from { opacity: 0; transform: translateY(24px) scale(.96); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .motion-safe\:animate-\[auth-rise_\.55s_ease-out_both\],
-  .motion-safe\:animate-\[auth-rise_\.7s_\.15s_ease-out_both\],
-  .motion-safe\:animate-\[auth-zoom_12s_ease-out_both\] {
-    animation: none;
-  }
-
-  .motion-safe\:animate-\[chatbot-launch_\.55s_cubic-bezier\(\.16\,1\,\.3\,1\)_both\],
-  .motion-safe\:animate-\[chatbot-ring_2\.6s_ease-out_infinite\],
-  .motion-safe\:animate-\[chatbot-panel-in_\.35s_cubic-bezier\(\.16\,1\,\.3\,1\)_both\] {
-    animation: none;
+  .jk-paper-surface {
+    background-image: none;
   }
 }

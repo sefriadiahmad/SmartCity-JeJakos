@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { FiHome, FiMapPin, FiStar, FiMessageSquare, FiArrowRight } from 'react-icons/fi';
+import { FiHome, FiMapPin, FiStar, FiMessageSquare } from 'react-icons/fi';
 import { formatCurrency } from '../../utils/formatCurrency';
 import { getPhotoUrl } from '../../utils/imageUrl';
 
@@ -8,14 +8,12 @@ export default function ChatbotKosCard({ kos, onAskAbout }) {
 
   const photoSrc = getPhotoUrl(kos.thumbnail || kos.photos?.[0]?.photo_url);
 
-  // Type Badge
   const typeBadgeStyles = {
-    putra: 'bg-blue-100 text-blue-700 border-blue-200',
-    putri: 'bg-pink-100 text-pink-700 border-pink-200',
-    campur: 'bg-emerald-100 text-emerald-700 border-emerald-200',
+    putra: 'bg-[var(--jk-badge-putra)] text-white',
+    putri: 'bg-[var(--jk-badge-putri)] text-white',
+    campur: 'bg-[var(--jk-badge-campur)] text-white',
   };
 
-  // Distance formatting
   let distanceLabel = null;
   if (kos.distance_meters !== undefined && kos.distance_meters !== null) {
     if (kos.distance_meters < 1000) {
@@ -25,85 +23,81 @@ export default function ChatbotKosCard({ kos, onAskAbout }) {
     }
   }
 
-  // Room availability badge
   const hasAvailableRooms = kos.available_rooms !== undefined && kos.available_rooms > 0;
-  const isSoldOut = kos.available_rooms !== undefined && kos.available_rooms === 0 && kos.total_rooms > 0;
+  const isSoldOut =
+    kos.available_rooms !== undefined && kos.available_rooms === 0 && kos.total_rooms > 0;
 
-  // Facilities preview (extract strings)
-  const facilityList = (kos.facilities || []).map((f) => (typeof f === 'string' ? f : f.name)).filter(Boolean);
+  const facilityList = (kos.facilities || [])
+    .map((f) => (typeof f === 'string' ? f : f.name))
+    .filter(Boolean);
   const visibleFacilities = facilityList.slice(0, 3);
   const remainingCount = facilityList.length - visibleFacilities.length;
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200/90 shadow-2xs hover:border-emerald-500/60 hover:shadow-sm transition-all duration-200 p-3 flex flex-col gap-2.5 group">
-      {/* Top row: Photo, Title, Price, Type */}
-      <div className="flex gap-3 items-start">
-        {/* Thumbnail Image */}
+    <article className="flex flex-col gap-2.5 rounded-[14px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] p-3 text-[var(--jk-ink)] transition-colors hover:border-[var(--jk-sage-border)]">
+      <div className="flex items-start gap-3">
         <Link
           to={`/kos/${kos.id}`}
-          className="w-20 h-20 sm:w-22 sm:h-22 rounded-lg overflow-hidden bg-slate-100 shrink-0 block relative group/img"
+          className="relative block h-20 w-20 shrink-0 overflow-hidden rounded-[10px] bg-[var(--jk-sage-50)]"
           title={`Buka detail ${kos.name}`}
         >
           {photoSrc ? (
             <img
               src={photoSrc}
               alt={kos.name}
-              className="w-full h-full object-cover group-hover/img:scale-105 transition-transform duration-300"
+              width={80}
+              height={80}
               loading="lazy"
+              className="h-full w-full object-cover"
             />
           ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center text-slate-300 text-lg">
-              <FiHome className="w-6 h-6 text-slate-300" />
+            <div className="flex h-full w-full items-center justify-center text-[var(--jk-muted)]">
+              <FiHome className="h-5 w-5" aria-hidden="true" />
             </div>
           )}
 
-          {/* Gender / Type Badge */}
           <span
-            className={`absolute top-1 left-1 text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded-md border shadow-2xs ${
-              typeBadgeStyles[kos.type] || 'bg-slate-100 text-slate-700 border-slate-200'
+            className={`absolute left-1 top-1 rounded-[6px] px-1.5 py-0.5 text-[10px] font-bold capitalize ${
+              typeBadgeStyles[kos.type] || 'bg-[var(--jk-ink)] text-white'
             }`}
           >
-            {kos.type}
+            {kos.type || 'Kos'}
           </span>
         </Link>
 
-        {/* Content Info */}
-        <div className="flex-1 min-w-0 flex flex-col justify-between self-stretch">
+        <div className="flex min-w-0 flex-1 flex-col justify-between self-stretch">
           <div>
-            {/* Title */}
             <Link
               to={`/kos/${kos.id}`}
-              className="font-bold text-xs sm:text-sm text-slate-900 hover:text-emerald-600 transition leading-snug line-clamp-1"
+              className="line-clamp-1 text-xs font-bold leading-snug text-[var(--jk-ink)] hover:text-[var(--jk-wood-500)] sm:text-sm"
               title={kos.name}
             >
               {kos.name}
             </Link>
 
-            {/* Address & Distance */}
-            <p className="text-[11px] text-slate-500 truncate mt-0.5 flex items-center gap-1">
-              <FiMapPin className="w-3 h-3 text-slate-400 shrink-0" />
+            <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-[var(--jk-muted)]">
+              <FiMapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span className="truncate">{kos.address}</span>
             </p>
           </div>
 
-          {/* Price & Rating */}
-          <div className="flex items-center justify-between gap-1 mt-1 pt-1 border-t border-slate-100">
-            <div>
-              <span className="text-xs sm:text-sm font-extrabold text-emerald-600">
+          <div className="mt-1 flex items-center justify-between gap-1 border-t border-[var(--jk-cream-300)] pt-1.5">
+            <div className="jk-tabular">
+              <span className="text-xs font-extrabold text-[var(--jk-wood-500)] sm:text-sm">
                 {formatCurrency(kos.min_price)}
               </span>
-              <span className="text-[10px] text-slate-400 font-normal ml-0.5">/bln</span>
+              <span className="ml-0.5 text-[11px] font-medium text-[var(--jk-muted)]">/bln</span>
             </div>
 
             <div className="flex items-center gap-1.5 text-[11px]">
               {distanceLabel && (
-                <span className="text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                <span className="jk-tabular rounded-[6px] bg-[var(--jk-sage-50)] px-1.5 py-0.5 font-semibold text-[var(--jk-sage-700)]">
                   {distanceLabel}
                 </span>
               )}
               {kos.avg_rating > 0 && (
-                <span className="font-semibold text-amber-600 flex items-center gap-0.5">
-                  <FiStar className="w-3 h-3 fill-amber-400 text-amber-500 shrink-0" />
+                <span className="jk-tabular inline-flex items-center gap-0.5 font-bold text-[var(--jk-warn-text)]">
+                  <FiStar className="h-3 w-3 fill-current" aria-hidden="true" />
                   <span>{Number(kos.avg_rating).toFixed(1)}</span>
                 </span>
               )}
@@ -112,51 +106,51 @@ export default function ChatbotKosCard({ kos, onAskAbout }) {
         </div>
       </div>
 
-      {/* Middle: Facilities Pills & Availability */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 text-[11px]">
-        {/* Facilities */}
-        {visibleFacilities.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1">
-            {visibleFacilities.map((fac, idx) => (
-              <span
-                key={idx}
-                className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] border border-slate-200/60"
-              >
-                {fac}
-              </span>
-            ))}
-            {remainingCount > 0 && (
-              <span className="text-[10px] text-slate-400 font-medium">
-                +{remainingCount} lainnya
-              </span>
-            )}
-          </div>
-        )}
+      {(visibleFacilities.length > 0 || hasAvailableRooms || isSoldOut) && (
+        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+          {visibleFacilities.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1">
+              {visibleFacilities.map((fac, idx) => (
+                <span
+                  key={idx}
+                  className="rounded-[6px] bg-[var(--jk-sage-50)] px-2 py-0.5 text-[11px] font-medium text-[var(--jk-ink-body)]"
+                >
+                  {fac}
+                </span>
+              ))}
+              {remainingCount > 0 && (
+                <span className="text-[11px] font-medium text-[var(--jk-muted)]">
+                  +{remainingCount}
+                </span>
+              )}
+            </div>
+          )}
 
-        {/* Room Availability Status */}
-        {hasAvailableRooms && (
-          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md">
-            Sisa {kos.available_rooms} kamar
-          </span>
-        )}
-        {isSoldOut && (
-          <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded-md">
-            Kamar Penuh
-          </span>
-        )}
-      </div>
+          {hasAvailableRooms && (
+            <span className="rounded-full bg-[var(--jk-success-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--jk-success-text)]">
+              Sisa {kos.available_rooms} kamar
+            </span>
+          )}
+          {isSoldOut && (
+            <span className="rounded-full bg-[var(--jk-danger-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--jk-danger-text)]">
+              Kamar Penuh
+            </span>
+          )}
+        </div>
+      )}
 
-      {/* Bottom Actions: View Detail & Ask in Chat */}
-      <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100">
+      <div className="grid grid-cols-2 gap-2 border-t border-[var(--jk-cream-300)] pt-2">
         {onAskAbout ? (
           <button
             type="button"
-            onClick={() => onAskAbout(`Ceritakan lebih detail fasilitas dan aturan di ${kos.name}`)}
-            className="px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition text-center cursor-pointer flex items-center justify-center gap-1.5 truncate"
+            onClick={() =>
+              onAskAbout(`Ceritakan lebih detail fasilitas dan aturan di ${kos.name}`)
+            }
+            className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-100)] px-2.5 py-1.5 text-xs font-bold text-[var(--jk-ink)] hover:bg-[var(--jk-sage-50)]"
             title={`Tanya info lebih lanjut tentang ${kos.name}`}
           >
-            <FiMessageSquare className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Tanya Kos Ini</span>
+            <FiMessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">Tanya Kos</span>
           </button>
         ) : (
           <span />
@@ -164,12 +158,11 @@ export default function ChatbotKosCard({ kos, onAskAbout }) {
 
         <Link
           to={`/kos/${kos.id}`}
-          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition text-center flex items-center justify-center gap-1 shadow-2xs group-hover:bg-emerald-700"
+          className="inline-flex min-h-10 items-center justify-center rounded-[10px] bg-[var(--jk-wood-500)] px-2.5 py-1.5 text-xs font-bold text-white hover:bg-[var(--jk-wood-600)]"
         >
-          <span>Lihat Kamar</span>
-          <FiArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+          Lihat Kamar
         </Link>
       </div>
-    </div>
+    </article>
   );
 }
