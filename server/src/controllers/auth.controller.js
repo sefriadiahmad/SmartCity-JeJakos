@@ -3,19 +3,32 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const UserModel = require('../models/user.model');
 
-const authCookieOptions = {
-  httpOnly: true,
-  secure: process.env.NODE_ENV === 'production',
-  sameSite: 'lax',
-  maxAge: 7 * 24 * 60 * 60 * 1000,
-};
+function getClientUrl() {
+  return (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, '');
+}
 
-const refreshCookieOptions = {
-  httpOnly: true,
-  secure: process.env.NODE_ENV === 'production',
-  sameSite: 'lax',
-  maxAge: 7 * 24 * 60 * 60 * 1000,
-};
+function getBaseCookieOptions() {
+  const isProd = process.env.NODE_ENV === 'production';
+  return {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? 'none' : 'lax',
+  };
+}
+
+function getAuthCookieOptions() {
+  return {
+    ...getBaseCookieOptions(),
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  };
+}
+
+function getRefreshCookieOptions() {
+  return {
+    ...getBaseCookieOptions(),
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  };
+}
 
 function getEffectiveRole(user) {
   if (!user) return null;
@@ -55,8 +68,8 @@ function createSession(res, user) {
   );
   const refreshToken = jwt.sign({ id: user.id }, process.env.JWT_REFRESH_SECRET, { expiresIn: '7d' });
 
-  res.cookie('accessToken', accessToken, authCookieOptions);
-  res.cookie('refreshToken', refreshToken, refreshCookieOptions);
+  res.cookie('accessToken', accessToken, getAuthCookieOptions());
+  res.cookie('refreshToken', refreshToken, getRefreshCookieOptions());
 }
 
 const GOOGLE_AVATAR_RE = /^https:\/\/lh\d+\.googleusercontent\.com\//i;
@@ -208,11 +221,12 @@ const authController = {
 
   async googleCallback(req, res, next) {
     let stage = 'menerima respons Google';
+    const clientUrl = getClientUrl();
     try {
       const { code } = req.query;
-      if (!code) return res.redirect(`${process.env.CLIENT_URL}/login?error=google`);
+      if (!code) return res.redirect(`${clientUrl}/login?error=google`);
       if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
-        return res.redirect(`${process.env.CLIENT_URL}/login?error=google-config`);
+        return res.redirect(`${clientUrl}/login?error=google-config`);
       }
 
       const redirectUri = `${req.protocol}://${req.get('host')}/api/auth/google/callback`;
@@ -230,7 +244,7 @@ const authController = {
       });
       if (!tokenResponse.ok) {
         console.error(`[Google OAuth] Token exchange gagal: ${await tokenResponse.text()}`);
-        return res.redirect(`${process.env.CLIENT_URL}/login?error=google`);
+        return res.redirect(`${clientUrl}/login?error=google`);
       }
 
       const { access_token: googleAccessToken } = await tokenResponse.json();
@@ -240,21 +254,21 @@ const authController = {
       });
       const profile = await profileResponse.json();
       if (!profileResponse.ok || !profile.email || !profile.email_verified) {
-        return res.redirect(`${process.env.CLIENT_URL}/login?error=google`);
+        return res.redirect(`${clientUrl}/login?error=google`);
       }
 
       stage = 'menyinkronkan akun lokal';
       const { user, disabled } = await syncGoogleUser(profile);
       if (disabled) {
-        return res.redirect(`${process.env.CLIENT_URL}/login?error=account-disabled`);
+        return res.redirect(`${clientUrl}/login?error=account-disabled`);
       }
 
       stage = 'membuat sesi login';
       createSession(res, user);
-      res.redirect(`${process.env.CLIENT_URL}/`);
+      res.redirect(`${clientUrl}/`);
     } catch (err) {
       console.error(`[Google OAuth] Gagal saat ${stage}: ${err.message}`);
-      res.redirect(`${process.env.CLIENT_URL}/login?error=google-callback`);
+      res.redirect(`${clientUrl}/login?error=google-callback`);
     }
   },
 
@@ -356,8 +370,9 @@ const authController = {
       const decoded = jwt.verify(token, process.env.JWT_REFRESH_SECRET);
       const user = await UserModel.findById(decoded.id);
       if (!user || user.deleted_at) {
-        res.clearCookie('accessToken', authCookieOptions);
-        res.clearCookie('refreshToken', refreshCookieOptions);
+        const clearOpts = getBaseCookieOptions();
+        res.clearCookie('accessToken', clearOpts);
+        res.clearCookie('refreshToken', clearOpts);
         return res.status(401).json({ error: 'Akun tidak aktif atau telah dinonaktifkan' });
       }
 
@@ -373,8 +388,8 @@ const authController = {
         { expiresIn: '7d' }
       );
 
-      res.cookie('accessToken', newAccessToken, authCookieOptions);
-      res.cookie('refreshToken', newRefreshToken, refreshCookieOptions);
+      res.cookie('accessToken', newAccessToken, getAuthCookieOptions());
+      res.cookie('refreshToken', newRefreshToken, getRefreshCookieOptions());
 
       res.json({ message: 'Sesi berhasil diperbarui' });
     } catch (err) {
@@ -465,12 +480,9 @@ const authController = {
   },
 
   async logout(req, res) {
-    res.clearCookie('accessToken', authCookieOptions);
-    res.clearCookie('refreshToken', {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-    });
+    const clearOpts = getBaseCookieOptions();
+    res.clearCookie('accessToken', clearOpts);
+    res.clearCookie('refreshToken', clearOpts);
     res.json({ message: 'Logout berhasil' });
   },
 };

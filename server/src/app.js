@@ -1,6 +1,8 @@
 const express = require('express');
 const cors = require('cors');
+const fs = require('fs');
 const http = require('http');
+const path = require('path');
 const { Server } = require('socket.io');
 const { loadEnv } = require('./config/env');
 const errorHandler = require('./middleware/errorHandler');
@@ -9,27 +11,33 @@ const errorHandler = require('./middleware/errorHandler');
 loadEnv();
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
+
+const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, '');
 
 // Socket.IO setup
 const io = new Server(server, {
   cors: {
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    origin: clientUrl,
     methods: ['GET', 'POST'],
+    credentials: true,
   },
 });
 app.set('io', io);
 
 // Middleware
 app.use(cors({
-  origin: process.env.CLIENT_URL || 'http://localhost:5173',
+  origin: clientUrl,
   credentials: true,
 }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 // Static files (uploaded photos)
-app.use('/uploads', express.static('uploads'));
+const uploadsDir = path.resolve(__dirname, '../uploads');
+fs.mkdirSync(uploadsDir, { recursive: true });
+app.use('/uploads', express.static(uploadsDir));
 
 // Health check
 app.get('/api/health', (req, res) => {
