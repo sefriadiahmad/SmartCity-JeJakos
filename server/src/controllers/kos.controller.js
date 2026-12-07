@@ -176,7 +176,7 @@ const KosController = {
       const isAdmin = req.user && req.user.role === 'admin';
       const isOwner = req.user && req.user.id === kos.owner_id;
 
-      if ((!kos.is_approved || kos.status !== 'active') && !isAdmin && !isOwner) {
+      if ((kos.owner_is_deleted || !kos.is_approved || kos.status !== 'active') && !isAdmin && !isOwner) {
         return res.status(404).json({ error: 'Kos tidak ditemukan' });
       }
 

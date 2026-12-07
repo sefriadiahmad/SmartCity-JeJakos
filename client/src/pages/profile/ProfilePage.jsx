@@ -9,6 +9,7 @@ import {
   FiHome,
   FiLogOut,
   FiShield,
+  FiSlash,
 } from 'react-icons/fi';
 import AnimatedModal from '../../components/common/AnimatedModal';
 import useAuth from '../../hooks/useAuth';
@@ -266,6 +267,13 @@ export default function ProfilePage() {
                       </span>
                     )}
 
+                    {user?.role === 'pencari' && !user?.partner_pending && user?.partner_rejected && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-danger-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--jk-danger-text)]">
+                        <FiSlash className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Pengajuan Pemilik Ditolak</span>
+                      </span>
+                    )}
+
                     {user?.role === 'pemilik' &&
                       (user?.is_approved ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-success-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--jk-success-text)]">
@@ -307,6 +315,12 @@ export default function ProfilePage() {
                       <span>Menunggu ACC Admin</span>
                     </span>
                   )}
+                  {!user?.partner_pending && user?.partner_rejected && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-danger-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-danger-text)]">
+                      <FiSlash className="h-3 w-3" aria-hidden="true" />
+                      <span>Pengajuan Ditolak</span>
+                    </span>
+                  )}
                 </div>
 
                 {user?.partner_pending ? (
@@ -342,11 +356,14 @@ export default function ProfilePage() {
                 ) : (
                   <>
                     <h2 className="jk-display mt-1.5 text-xl font-semibold">
-                      Punya atau mengelola kos di Jambi?
+                      {user?.partner_rejected
+                        ? 'Pengajuan sebelumnya ditolak'
+                        : 'Punya atau mengelola kos di Jambi?'}
                     </h2>
                     <p className="mt-2 text-sm leading-relaxed text-[var(--jk-sage-200)]">
-                      Daftar sebagai mitra pemilik untuk mengelola listing kamar, pesanan sewa, dan
-                      tagihan penghuni secara digital setelah diverifikasi admin.
+                      {user?.partner_rejected
+                        ? 'Pengajuan mitra pemilik kos Anda sebelumnya ditolak oleh admin. Pastikan data profil (nama lengkap dan nomor HP/WhatsApp) sudah lengkap, lalu ajukan kembali untuk diverifikasi ulang.'
+                        : 'Daftar sebagai mitra pemilik untuk mengelola listing kamar, pesanan sewa, dan tagihan penghuni secara digital setelah diverifikasi admin.'}
                     </p>
 
                     {partnerMsg.text && (
@@ -369,7 +386,11 @@ export default function ProfilePage() {
                       className="jk-btn-primary mt-5 w-full text-sm"
                     >
                       <FiHome className="h-4 w-4" aria-hidden="true" />
-                      <span>Daftar Menjadi Pemilik</span>
+                      <span>
+                        {user?.partner_rejected
+                          ? 'Ajukan Kembali Menjadi Pemilik'
+                          : 'Daftar Menjadi Pemilik'}
+                      </span>
                     </button>
                   </>
                 )}

@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Link, Outlet, Routes, Route, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Link, Navigate, Outlet, Routes, Route, useLocation } from 'react-router-dom';
 import { MotionConfig } from 'motion/react';
 import Navbar from './components/layout/Navbar';
 import Footer from './components/layout/Footer';
@@ -18,6 +18,7 @@ import UsersTab from './pages/admin/UsersTab';
 import KosTab from './pages/admin/KosTab';
 import RoomsTab from './pages/admin/RoomsTab';
 import ReviewsTab from './pages/admin/ReviewsTab';
+import ComplaintsTab from './pages/admin/ComplaintsTab';
 import ConversationsPage from './pages/chat/ConversationsPage';
 import MyBookingsPage from './pages/booking/MyBookingsPage';
 import MyInvoicesPage from './pages/invoice/MyInvoicesPage';
@@ -118,7 +119,10 @@ export default function App() {
                 <Route element={<ProtectedRoute allowedRoles={['pencari']} />}>
                   <Route path="/dashboard/ringkasan-pencari" element={<PencariRingkasan />} />
                 </Route>
-                <Route path="/complaints" element={<ComplaintsPage />} />
+                <Route element={<ProtectedRoute allowedRoles={['pencari', 'pemilik']} />}>
+                  <Route path="/complaints" element={<ComplaintsPage />} />
+                  <Route path="/complaints/admin" element={<Navigate to="/complaints?tujuan=admin" replace />} />
+                </Route>
                 <Route element={<ProtectedRoute allowedRoles={['pemilik', 'admin']} />}>
                   <Route path="/dashboard/ringkasan" element={<PemilikRingkasan />} />
                   <Route path="/dashboard" element={<PemilikDashboard />} />
@@ -131,6 +135,7 @@ export default function App() {
                   <Route path="/admin/kos" element={<KosTab />} />
                   <Route path="/admin/rooms" element={<RoomsTab />} />
                   <Route path="/admin/reviews" element={<ReviewsTab />} />
+                  <Route path="/admin/complaints" element={<ComplaintsTab />} />
                 </Route>
               </Route>
             </Route>

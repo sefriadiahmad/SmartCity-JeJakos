@@ -39,6 +39,8 @@ function serializeAuthUser(user) {
     is_verified: Boolean(user.is_verified),
     is_approved: isApproved,
     partner_pending: partnerPending,
+    partner_rejected: Boolean(user.partner_rejected_at && user.role === 'pencari'),
+    is_deleted: Boolean(user.deleted_at),
     created_at: user.created_at,
     updated_at: user.updated_at,
   };
@@ -103,6 +105,9 @@ const authController = {
       const user = await UserModel.findByEmail(email.toLowerCase().trim());
       if (!user) {
         return res.status(401).json({ error: 'Email atau password salah' });
+      }
+      if (user.deleted_at) {
+        return res.status(403).json({ error: 'Akun ini telah dinonaktifkan oleh admin' });
       }
 
       const match = await bcrypt.compare(password, user.password_hash);
@@ -191,6 +196,8 @@ const authController = {
           is_approved: false,
         });
         user = await UserModel.findById(userId, true);
+      } else if (user.deleted_at) {
+        return res.redirect(`${process.env.CLIENT_URL}/login?error=account-disabled`);
       }
 
       stage = 'membuat sesi login';
@@ -299,8 +306,10 @@ const authController = {
 
       const decoded = jwt.verify(token, process.env.JWT_REFRESH_SECRET);
       const user = await UserModel.findById(decoded.id);
-      if (!user) {
-        return res.status(401).json({ error: 'Pengguna tidak valid' });
+      if (!user || user.deleted_at) {
+        res.clearCookie('accessToken', authCookieOptions);
+        res.clearCookie('refreshToken', refreshCookieOptions);
+        return res.status(401).json({ error: 'Akun tidak aktif atau telah dinonaktifkan' });
       }
 
       const newAccessToken = jwt.sign(
@@ -329,6 +338,9 @@ const authController = {
       const user = await UserModel.findById(req.user.id);
       if (!user) {
         return res.status(404).json({ error: 'Pengguna tidak ditemukan' });
+      }
+      if (user.deleted_at) {
+        return res.status(403).json({ error: 'Akun ini telah dinonaktifkan oleh admin' });
       }
       const serialized = serializeAuthUser(user);
       // Keep cookie JWT role in sync whenever admin approves or updates owner status

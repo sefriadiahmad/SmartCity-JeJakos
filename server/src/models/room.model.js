@@ -58,9 +58,12 @@ const RoomModel = {
       `SELECT 
         r.id, r.kos_id, r.room_number, r.price, r.pay_period,
         r.description, r.is_available, r.created_at, r.updated_at,
-        k.owner_id, k.name AS kos_name
+        k.owner_id, k.name AS kos_name, k.status AS kos_status,
+        k.is_approved AS kos_is_approved, k.approval_status AS kos_approval_status,
+        u.deleted_at AS owner_deleted_at
        FROM rooms r
        JOIN kos k ON r.kos_id = k.id
+       JOIN users u ON k.owner_id = u.id
        WHERE r.id = ?
        LIMIT 1`,
       [id]
@@ -81,6 +84,8 @@ const RoomModel = {
       ...room,
       price: parseFloat(room.price),
       is_available: Boolean(room.is_available),
+      kos_is_approved: Boolean(room.kos_is_approved),
+      owner_is_deleted: Boolean(room.owner_deleted_at),
       photos,
       primary_photo: photos[0]?.photo_url || null,
     };
@@ -218,7 +223,44 @@ const RoomModel = {
     return res.affectedRows > 0;
   },
 
-  async findAll({ page = 1, limit = 10, kos_id = null, is_available = null } = {}) {
+  async getSummary() {
+    const [[row]] = await db.execute(
+      `SELECT
+        COUNT(*) AS total,
+        COALESCE(SUM(CASE WHEN r.is_available = 1 THEN 1 ELSE 0 END), 0) AS available,
+        COALESCE(SUM(CASE WHEN r.is_available = 0 THEN 1 ELSE 0 END), 0) AS occupied,
+        COALESCE(SUM(CASE WHEN r.pay_period = 'bulanan' THEN 1 ELSE 0 END), 0) AS bulananCount,
+        COALESCE(SUM(CASE WHEN r.pay_period = 'tahunan' THEN 1 ELSE 0 END), 0) AS tahunanCount,
+        COALESCE(AVG(r.price), 0) AS avgPrice,
+        COALESCE(MIN(r.price), 0) AS minPrice,
+        COALESCE(MAX(r.price), 0) AS maxPrice,
+        COUNT(DISTINCT r.kos_id) AS kosCount
+       FROM rooms r`
+    );
+
+    return {
+      total: Number(row.total || 0),
+      available: Number(row.available || 0),
+      occupied: Number(row.occupied || 0),
+      bulananCount: Number(row.bulananCount || 0),
+      tahunanCount: Number(row.tahunanCount || 0),
+      avgPrice: Math.round(parseFloat(row.avgPrice || 0)),
+      minPrice: Math.round(parseFloat(row.minPrice || 0)),
+      maxPrice: Math.round(parseFloat(row.maxPrice || 0)),
+      kosCount: Number(row.kosCount || 0),
+    };
+  },
+
+  async findAll({
+    page = 1,
+    limit = 10,
+    kos_id = null,
+    is_available = null,
+    pay_period = null,
+    kos_type = null,
+    search = null,
+    sort = null,
+  } = {}) {
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
     const limitNum = Math.max(1, Math.min(100, parseInt(limit, 10) || 10));
     const offset = (pageNum - 1) * limitNum;
@@ -236,11 +278,34 @@ const RoomModel = {
       params.push(is_available ? 1 : 0);
     }
 
-    const whereClause = whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : '';
+    if (pay_period && ['bulanan', 'tahunan'].includes(pay_period)) {
+      whereConditions.push('r.pay_period = ?');
+      params.push(pay_period);
+    }
 
-    const countSql = `SELECT COUNT(*) AS total FROM rooms r ${whereClause}`;
+    if (kos_type && ['putra', 'putri', 'campur'].includes(kos_type)) {
+      whereConditions.push('k.type = ?');
+      params.push(kos_type);
+    }
+
+    if (search && String(search).trim()) {
+      const pattern = `%${String(search).trim()}%`;
+      whereConditions.push(
+        '(COALESCE(r.room_number, \'\') LIKE ? OR COALESCE(r.description, \'\') LIKE ? OR k.name LIKE ? OR COALESCE(k.district, \'\') LIKE ? OR COALESCE(u.name, \'\') LIKE ?)'
+      );
+      params.push(pattern, pattern, pattern, pattern, pattern);
+    }
+
+    const whereClause = whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : '';
+    const fromClause = `
+      FROM rooms r
+      JOIN kos k ON r.kos_id = k.id
+      JOIN users u ON k.owner_id = u.id
+    `;
+
+    const countSql = `SELECT COUNT(*) AS total ${fromClause} ${whereClause}`;
     const [countRows] = await db.execute(countSql, params);
-    const total = countRows[0].total;
+    const total = Number(countRows[0].total || 0);
 
     if (total === 0) {
       return {
@@ -252,23 +317,38 @@ const RoomModel = {
       };
     }
 
+    let orderBy = 'ORDER BY r.id DESC';
+    if (sort === 'price_asc') {
+      orderBy = 'ORDER BY r.price ASC, r.id DESC';
+    } else if (sort === 'price_desc') {
+      orderBy = 'ORDER BY r.price DESC, r.id DESC';
+    }
+
     const selectSql = `
       SELECT 
         r.id, r.kos_id, r.room_number, r.price, r.pay_period,
         r.description, r.is_available, r.created_at, r.updated_at,
-        k.name AS kos_name, k.owner_id
-      FROM rooms r
-      JOIN kos k ON r.kos_id = k.id
+        k.name AS kos_name, k.owner_id, k.type AS kos_type, k.district AS kos_district,
+        k.status AS kos_status, k.is_approved AS kos_is_approved,
+        u.name AS owner_name, u.deleted_at AS owner_deleted_at,
+        COALESCE(
+          (SELECT photo_url FROM kos_photos kp WHERE kp.room_id = r.id ORDER BY kp.sort_order ASC, kp.id ASC LIMIT 1),
+          (SELECT photo_url FROM kos_photos kp WHERE kp.kos_id = k.id ORDER BY kp.sort_order ASC, kp.id ASC LIMIT 1)
+        ) AS primary_photo
+      ${fromClause}
       ${whereClause}
-      ORDER BY r.id DESC
+      ${orderBy}
       LIMIT ? OFFSET ?
     `;
-    const [rows] = await db.execute(selectSql, [...params, limitNum, offset]);
+    const [rows] = await db.query(selectSql, [...params, limitNum, offset]);
 
     const data = rows.map((r) => ({
       ...r,
       price: parseFloat(r.price),
       is_available: Boolean(r.is_available),
+      kos_is_approved: Boolean(r.kos_is_approved),
+      owner_is_deleted: Boolean(r.owner_deleted_at),
+      primary_photo: r.primary_photo || null,
     }));
 
     return {

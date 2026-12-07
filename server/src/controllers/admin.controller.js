@@ -4,15 +4,16 @@ const KosModel = require('../models/kos.model');
 const RoomModel = require('../models/room.model');
 const ReviewModel = require('../models/review.model');
 const ChatbotModel = require('../models/chatbot.model');
+const ComplaintModel = require('../models/complaint.model');
 
 const AdminController = {
   // GET /api/admin/dashboard — statistik platform (design.md §3 line 332)
   async getDashboard(req, res, next) {
     try {
-      const [[{ totalUsers }]] = await db.execute('SELECT COUNT(*) AS totalUsers FROM users');
-      const [[{ pendingOwners }]] = await db.execute("SELECT COUNT(*) AS pendingOwners FROM users WHERE role = 'pemilik' AND is_approved = 0");
+      const [[{ totalUsers }]] = await db.execute('SELECT COUNT(*) AS totalUsers FROM users WHERE deleted_at IS NULL');
+      const [[{ pendingOwners }]] = await db.execute("SELECT COUNT(*) AS pendingOwners FROM users WHERE role = 'pemilik' AND is_approved = 0 AND deleted_at IS NULL");
       const [[{ totalKos }]] = await db.execute('SELECT COUNT(*) AS totalKos FROM kos');
-      const [[{ pendingKos }]] = await db.execute('SELECT COUNT(*) AS pendingKos FROM kos WHERE is_approved = 0');
+      const [[{ pendingKos }]] = await db.execute("SELECT COUNT(*) AS pendingKos FROM kos k JOIN users u ON k.owner_id = u.id WHERE k.approval_status = 'pending' AND u.deleted_at IS NULL");
       const [[{ totalReviews }]] = await db.execute('SELECT COUNT(*) AS totalReviews FROM reviews');
       const [[{ totalRooms }]] = await db.execute('SELECT COUNT(*) AS totalRooms FROM rooms');
 
@@ -21,6 +22,7 @@ const AdminController = {
         `SELECT CASE WHEN role = 'pemilik' AND is_approved = 0 THEN 'pencari' ELSE role END AS role,
                 COUNT(*) AS count
          FROM users
+         WHERE deleted_at IS NULL
          GROUP BY CASE WHEN role = 'pemilik' AND is_approved = 0 THEN 'pencari' ELSE role END`
       );
       const [kosByType] = await db.execute('SELECT type, COUNT(*) AS count FROM kos GROUP BY type');
@@ -44,7 +46,7 @@ const AdminController = {
 
       // Latest 5 records for preview tables
       const [latestUsers] = await db.execute(
-        'SELECT id, name, email, role, is_approved, created_at FROM users ORDER BY created_at DESC LIMIT 5'
+        'SELECT id, name, email, role, is_approved, created_at FROM users WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 5'
       );
       const [latestKos] = await db.execute(
         'SELECT id, name, type, district, is_approved, status, created_at FROM kos ORDER BY created_at DESC LIMIT 5'
@@ -56,6 +58,7 @@ const AdminController = {
          LEFT JOIN kos k ON r.kos_id = k.id
          ORDER BY r.created_at DESC LIMIT 5`
       );
+      const complaintSummary = await ComplaintModel.getSummary();
 
       res.json({
         totalUsers: Number(totalUsers),
@@ -75,13 +78,14 @@ const AdminController = {
         latestUsers,
         latestKos,
         latestReviews,
+        complaintSummary,
       });
     } catch (err) {
       next(err);
     }
   },
 
-  // GET /api/admin/users — list pengguna (filter & pagination)
+  // GET /api/admin/users — list pengguna (filter, segment, summary & pagination)
   async listUsers(req, res, next) {
     try {
       const {
@@ -92,6 +96,8 @@ const AdminController = {
         q,
         is_approved,
         is_verified,
+        segment,
+        account_status = 'active',
       } = req.query;
 
       let parsedApproved = null;
@@ -104,16 +110,21 @@ const AdminController = {
         parsedVerified = is_verified === 'true' || is_verified === '1' || is_verified === true;
       }
 
-      const result = await UserModel.findAll({
-        page,
-        limit,
-        role: role || null,
-        search: search || q || null,
-        is_approved: parsedApproved,
-        is_verified: parsedVerified,
-      });
+      const [result, summary] = await Promise.all([
+        UserModel.findAll({
+          page,
+          limit,
+          role: role || null,
+          search: search || q || null,
+          is_approved: parsedApproved,
+          is_verified: parsedVerified,
+          segment: segment || null,
+          account_status: account_status || 'active',
+        }),
+        UserModel.getSummary(),
+      ]);
 
-      res.json(result);
+      res.json({ ...result, summary });
     } catch (err) {
       next(err);
     }
@@ -149,6 +160,10 @@ const AdminController = {
         return res.status(404).json({ error: 'Pengguna tidak ditemukan' });
       }
 
+      if (user.deleted_at) {
+        return res.status(400).json({ error: 'Pengguna sudah dinonaktifkan dan tidak dapat diubah persetujuannya' });
+      }
+
       if (user.role !== 'pemilik') {
         return res.status(400).json({ error: 'Hanya akun pemilik yang memerlukan persetujuan' });
       }
@@ -171,6 +186,83 @@ const AdminController = {
           ...updatedUser,
           is_verified: Boolean(updatedUser.is_verified),
           is_approved: Boolean(updatedUser.is_approved),
+          is_deleted: Boolean(updatedUser.deleted_at),
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  // PUT /api/admin/users/:id/reject — tolak pengajuan pemilik kos (kembali menjadi pencari)
+  async rejectUser(req, res, next) {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const user = await UserModel.findById(id);
+      if (!user) {
+        return res.status(404).json({ error: 'Pengguna tidak ditemukan' });
+      }
+      if (user.deleted_at) {
+        return res.status(400).json({ error: 'Pengguna sudah dinonaktifkan' });
+      }
+      if (user.role !== 'pemilik' || Boolean(user.is_approved)) {
+        return res.status(400).json({
+          error: 'Hanya pengajuan calon pemilik yang berstatus menunggu yang dapat ditolak',
+        });
+      }
+
+      await UserModel.rejectPartner(id);
+      const updatedUser = await UserModel.findById(id);
+
+      res.json({
+        message: 'Pengajuan pemilik berhasil ditolak. Akun tetap berstatus pencari kos.',
+        user: {
+          ...updatedUser,
+          is_verified: Boolean(updatedUser.is_verified),
+          is_approved: Boolean(updatedUser.is_approved),
+          is_deleted: Boolean(updatedUser.deleted_at),
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  // DELETE /api/admin/users/:id — hapus/nonaktifkan pengguna (soft-delete, riwayat tetap tersimpan)
+  async deleteUser(req, res, next) {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (id === req.user.id) {
+        return res.status(400).json({ error: 'Anda tidak dapat menghapus akun admin Anda sendiri' });
+      }
+
+      const user = await UserModel.findById(id);
+      if (!user) {
+        return res.status(404).json({ error: 'Pengguna tidak ditemukan' });
+      }
+      if (user.role === 'admin') {
+        return res.status(403).json({ error: 'Akun admin tidak dapat dihapus' });
+      }
+      if (user.deleted_at) {
+        return res.status(400).json({ error: 'Akun pengguna sudah dinonaktifkan sebelumnya' });
+      }
+
+      const { deactivatedKosCount } = await UserModel.softDelete(id);
+      const updatedUser = await UserModel.findById(id);
+
+      const message =
+        deactivatedKosCount > 0
+          ? `Akun pengguna berhasil dinonaktifkan dan ${deactivatedKosCount} listing kos telah dinonaktifkan. Riwayat pemesanan dan pembayaran tetap tersimpan.`
+          : 'Akun pengguna berhasil dinonaktifkan. Riwayat pemesanan dan pembayaran tetap tersimpan.';
+
+      res.json({
+        message,
+        deactivatedKosCount,
+        user: {
+          ...updatedUser,
+          is_verified: Boolean(updatedUser.is_verified),
+          is_approved: Boolean(updatedUser.is_approved),
+          is_deleted: Boolean(updatedUser.deleted_at),
         },
       });
     } catch (err) {
@@ -190,6 +282,7 @@ const AdminController = {
         type,
         status,
         is_approved,
+        approval_status,
         owner_id,
         sort,
       } = req.query;
@@ -199,19 +292,24 @@ const AdminController = {
         parsedApproved = is_approved === 'true' || is_approved === '1' || is_approved === true;
       }
 
-      const result = await KosModel.findAll({
-        page,
-        limit,
-        search: search || q || null,
-        district: district || null,
-        type: type || null,
-        status: status || null,
-        is_approved: parsedApproved,
-        owner_id: owner_id ? parseInt(owner_id, 10) : null,
-        sort: sort || null,
-      });
+      const [result, summary] = await Promise.all([
+        KosModel.findAll({
+          page,
+          limit,
+          search: search || q || null,
+          district: district || null,
+          type: type || null,
+          status: status || null,
+          is_approved: parsedApproved,
+          approval_status: approval_status || null,
+          include_deleted_owners: true,
+          owner_id: owner_id ? parseInt(owner_id, 10) : null,
+          sort: sort || null,
+        }),
+        KosModel.getAdminSummary(),
+      ]);
 
-      res.json(result);
+      res.json({ ...result, summary });
     } catch (err) {
       next(err);
     }
@@ -250,7 +348,17 @@ const AdminController = {
         targetApproved = approve === true || approve === 'true' || approve === 1 || approve === '1';
       }
 
-      await KosModel.update(id, { is_approved: targetApproved });
+      if (targetApproved && kos.owner_is_deleted) {
+        return res.status(400).json({
+          error: 'Tidak dapat menyetujui listing karena akun pemilik kos telah dinonaktifkan',
+        });
+      }
+
+      await KosModel.update(id, {
+        is_approved: targetApproved,
+        approval_status: targetApproved ? 'approved' : 'pending',
+        ...(targetApproved ? { status: 'active' } : {}),
+      });
       const updatedKos = await KosModel.findById(id);
 
       res.json({
@@ -264,24 +372,66 @@ const AdminController = {
     }
   },
 
-  // GET /api/admin/rooms — list kamar
+  // PUT /api/admin/kos/:id/reject — tolak listing kos
+  async rejectKos(req, res, next) {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const kos = await KosModel.findById(id);
+      if (!kos) {
+        return res.status(404).json({ error: 'Kos tidak ditemukan' });
+      }
+
+      await KosModel.update(id, {
+        is_approved: false,
+        approval_status: 'rejected',
+        status: 'inactive',
+      });
+      const updatedKos = await KosModel.findById(id);
+
+      res.json({
+        message: 'Listing kos berhasil ditolak dan dinonaktifkan',
+        kos: updatedKos,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  // GET /api/admin/rooms — list kamar + summary
   async listRooms(req, res, next) {
     try {
-      const { page = 1, limit = 10, kos_id, is_available } = req.query;
+      const {
+        page = 1,
+        limit = 10,
+        kos_id,
+        is_available,
+        pay_period,
+        kos_type,
+        search,
+        q,
+        sort,
+      } = req.query;
 
       let parsedAvailable = null;
       if (is_available !== undefined && is_available !== '') {
         parsedAvailable = is_available === 'true' || is_available === '1' || is_available === true;
       }
 
-      const result = await RoomModel.findAll({
-        page,
-        limit,
-        kos_id: kos_id ? parseInt(kos_id, 10) : null,
-        is_available: parsedAvailable,
-      });
+      const [result, summary] = await Promise.all([
+        RoomModel.findAll({
+          page,
+          limit,
+          kos_id: kos_id ? parseInt(kos_id, 10) : null,
+          is_available: parsedAvailable,
+          pay_period: pay_period || null,
+          kos_type: kos_type || null,
+          search: search || q || null,
+          sort: sort || null,
+        }),
+        RoomModel.getSummary(),
+      ]);
 
-      res.json(result);
+      res.json({ ...result, summary });
     } catch (err) {
       next(err);
     }
@@ -378,6 +528,101 @@ const AdminController = {
       });
 
       res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  // GET /api/admin/complaints — pemantauan pengaduan (read-only)
+  async listComplaints(req, res, next) {
+    try {
+      const { page = 1, limit = 10, target, status, flow, search, q } = req.query;
+      const normalizedTarget = target === 'owner' || target === 'admin' ? target : null;
+      const normalizedStatus =
+        status === 'open' || status === 'in_progress' || status === 'resolved' ? status : null;
+      const normalizedFlow = flow === 'incoming' || flow === 'outgoing' ? flow : null;
+
+      const [result, summary] = await Promise.all([
+        ComplaintModel.findAll({
+          target: normalizedTarget,
+          status: normalizedStatus,
+          flow: normalizedFlow,
+          search: search || q || null,
+          page,
+          limit,
+        }),
+        ComplaintModel.getSummary(),
+      ]);
+
+      res.json({ ...result, summary });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  // GET /api/admin/complaints/:id — detail pengaduan
+  async getComplaintById(req, res, next) {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const complaint = await ComplaintModel.findById(id);
+      if (!complaint) {
+        return res.status(404).json({ error: 'Pengaduan tidak ditemukan' });
+      }
+      res.json({ complaint });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  // POST /api/admin/complaints/:id/responses — balas pengaduan khusus ke Admin
+  async addComplaintResponse(req, res, next) {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const complaint = await ComplaintModel.findById(id);
+      if (!complaint) {
+        return res.status(404).json({ error: 'Pengaduan tidak ditemukan' });
+      }
+      if (complaint.target !== 'admin') {
+        return res.status(403).json({
+          error:
+            'Akses ditolak. Admin hanya berfungsi memantau pengaduan ke pemilik kos dan tidak dapat menanggapi tiket ini',
+        });
+      }
+
+      await ComplaintModel.addResponse({
+        complaint_id: id,
+        user_id: req.user.id,
+        content: req.body.content.trim(),
+      });
+      res.status(201).json({
+        message: 'Tanggapan Admin berhasil dikirim',
+        complaint: await ComplaintModel.findById(id),
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  // PUT /api/admin/complaints/:id/status — proses/perbarui status pengaduan khusus ke Admin
+  async updateComplaintStatus(req, res, next) {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const complaint = await ComplaintModel.findById(id);
+      if (!complaint) {
+        return res.status(404).json({ error: 'Pengaduan tidak ditemukan' });
+      }
+      if (complaint.target !== 'admin') {
+        return res.status(403).json({
+          error:
+            'Akses ditolak. Admin hanya berfungsi memantau pengaduan ke pemilik kos dan tidak dapat mengubah status tiket ini',
+        });
+      }
+
+      await ComplaintModel.updateStatus(id, req.body.status);
+      res.json({
+        message: 'Status pengaduan berhasil diperbarui',
+        complaint: await ComplaintModel.findById(id),
+      });
     } catch (err) {
       next(err);
     }

@@ -1,26 +1,61 @@
 import { useState, useEffect, useId } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
-  FiCheck,
-  FiX,
-  FiSearch,
-  FiUser,
-  FiClock,
   FiAlertTriangle,
+  FiCheck,
   FiCheckCircle,
+  FiClock,
+  FiGrid,
+  FiHome,
+  FiList,
+  FiMail,
+  FiPhone,
+  FiRotateCcw,
+  FiSearch,
+  FiShield,
+  FiSlash,
+  FiTrash2,
+  FiUser,
+  FiUserCheck,
+  FiUserX,
+  FiUsers,
+  FiX,
 } from 'react-icons/fi';
 import api from '../../services/api';
 import { getPhotoUrl } from '../../utils/imageUrl';
 import { JK_MOTION } from '../../lib/gsap';
 import AnimatedModal from '../../components/common/AnimatedModal';
 
-const APPROVAL_TABS = [
-  { id: '', label: 'Semua Status' },
-  { id: 'false', label: 'Menunggu Persetujuan' },
-  { id: 'true', label: 'Disetujui' },
+const EMPTY_SUMMARY = {
+  totalActive: 0,
+  pendingOwners: 0,
+  approvedOwners: 0,
+  pencariCount: 0,
+  adminCount: 0,
+  verifiedEmailCount: 0,
+  unverifiedEmailCount: 0,
+  deletedCount: 0,
+};
+
+const ROLE_SEGMENTS = [
+  { id: 'all', label: 'Semua Aktif', countKey: 'totalActive' },
+  { id: 'pending_owner', label: 'Calon Pemilik', countKey: 'pendingOwners', highlightWarn: true },
+  { id: 'approved_owner', label: 'Pemilik Kos', countKey: 'approvedOwners' },
+  { id: 'pencari', label: 'Pencari Kos', countKey: 'pencariCount' },
+  { id: 'admin', label: 'Admin', countKey: 'adminCount' },
+  { id: 'deleted', label: 'Nonaktif / Dihapus', countKey: 'deletedCount' },
 ];
 
-function UserThumb({ src, name }) {
+const formatDate = (value) =>
+  value
+    ? new Date(value).toLocaleDateString('id-ID', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      })
+    : '-';
+
+function UserThumb({ src, name, dimmed = false }) {
   const [failedSrc, setFailedSrc] = useState(null);
   const showImage = Boolean(src) && failedSrc !== src;
 
@@ -28,7 +63,11 @@ function UserThumb({ src, name }) {
     return (
       <div
         aria-hidden="true"
-        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] text-xs font-bold text-[var(--jk-sage-700)]"
+        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${
+          dimmed
+            ? 'border-[var(--jk-cream-300)] bg-[var(--jk-cream-200)] text-[var(--jk-muted)]'
+            : 'border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] text-[var(--jk-sage-700)]'
+        }`}
       >
         {(name || 'U')[0].toUpperCase()}
       </div>
@@ -39,10 +78,12 @@ function UserThumb({ src, name }) {
     <img
       src={src}
       alt={name || 'Pengguna'}
-      width={36}
-      height={36}
+      width={40}
+      height={40}
       onError={() => setFailedSrc(src)}
-      className="h-9 w-9 shrink-0 rounded-full border border-[var(--jk-sage-border)] object-cover"
+      className={`h-10 w-10 shrink-0 rounded-full border border-[var(--jk-sage-border)] object-cover ${
+        dimmed ? 'opacity-60 grayscale' : ''
+      }`}
     />
   );
 }
@@ -52,21 +93,23 @@ export default function UsersTab() {
   const shouldReduceMotion = useReducedMotion();
 
   const [users, setUsers] = useState([]);
+  const [summary, setSummary] = useState(EMPTY_SUMMARY);
   const [loading, setLoading] = useState(true);
+  const [segment, setSegment] = useState('all');
+  const [verifiedFilter, setVerifiedFilter] = useState('');
   const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState('');
-  const [approvalFilter, setApprovalFilter] = useState('');
+  const [viewMode, setViewMode] = useState('table'); // 'table' | 'grid'
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [actionLoadingId, setActionLoadingId] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [feedback, setFeedback] = useState({ type: '', message: '' });
-  const [confirmTarget, setConfirmTarget] = useState(null);
+  const [confirmState, setConfirmState] = useState(null); // { mode: 'approve' | 'revoke' | 'reject' | 'delete', user }
 
   const showFeedback = (type, message) => {
     setFeedback({ type, message });
-    window.setTimeout(() => setFeedback({ type: '', message: '' }), 4000);
+    window.setTimeout(() => setFeedback({ type: '', message: '' }), 5000);
   };
 
   useEffect(() => {
@@ -74,17 +117,19 @@ export default function UsersTab() {
     async function load() {
       setLoading(true);
       try {
-        const params = new URLSearchParams({ page: String(page), limit: '10' });
+        const params = new URLSearchParams({
+          page: String(page),
+          limit: viewMode === 'grid' ? '12' : '10',
+          segment,
+        });
         if (search.trim()) params.append('search', search.trim());
-        const effectiveRoleFilter =
-          roleFilter || (approvalFilter === 'false' ? 'pemilik' : '');
-        if (effectiveRoleFilter) params.append('role', effectiveRoleFilter);
-        if (approvalFilter !== '') params.append('is_approved', approvalFilter);
+        if (verifiedFilter !== '') params.append('is_verified', verifiedFilter);
 
         const res = await api.get(`/admin/users?${params.toString()}`);
         if (active) {
           setUsers(res.data?.data || []);
-          setTotalPages(res.data?.totalPages || 1);
+          setSummary(res.data?.summary || EMPTY_SUMMARY);
+          setTotalPages(Math.max(1, res.data?.totalPages || 1));
           setTotal(res.data?.total || 0);
         }
       } catch (err) {
@@ -99,46 +144,326 @@ export default function UsersTab() {
     return () => {
       active = false;
     };
-  }, [page, search, roleFilter, approvalFilter, refreshKey]);
+  }, [page, segment, verifiedFilter, search, viewMode, refreshKey]);
 
   const handleConfirmAction = async () => {
-    if (!confirmTarget) return;
-    const targetUser = confirmTarget;
-    const nextApproved = !targetUser.is_approved;
+    if (!confirmState) return;
+    const { mode, user: targetUser } = confirmState;
 
     setActionLoadingId(targetUser.id);
     try {
-      const res = await api.put(`/admin/users/${targetUser.id}/approve`, {
-        is_approved: nextApproved,
-      });
-      showFeedback('success', res.data?.message || 'Status persetujuan pemilik berhasil diperbarui');
+      let res;
+      if (mode === 'approve') {
+        res = await api.put(`/admin/users/${targetUser.id}/approve`, { is_approved: true });
+      } else if (mode === 'revoke') {
+        res = await api.put(`/admin/users/${targetUser.id}/approve`, { is_approved: false });
+      } else if (mode === 'reject') {
+        res = await api.put(`/admin/users/${targetUser.id}/reject`);
+      } else if (mode === 'delete') {
+        res = await api.delete(`/admin/users/${targetUser.id}`);
+      }
+      showFeedback('success', res?.data?.message || 'Perubahan pengguna berhasil disimpan');
       setRefreshKey((k) => k + 1);
-      setConfirmTarget(null);
+      setConfirmState(null);
     } catch (err) {
-      showFeedback('error', err.response?.data?.error || 'Gagal mengubah status persetujuan');
+      showFeedback('error', err.response?.data?.error || 'Gagal memproses tindakan pada pengguna');
     } finally {
       setActionLoadingId(null);
     }
   };
 
-  const roleBadgeClass = (role) =>
-    role === 'admin'
-      ? 'bg-[var(--jk-cream-200)] text-[var(--jk-wood-600)]'
-      : role === 'pemilik'
-        ? 'bg-[var(--jk-sage-100)] text-[var(--jk-sage-700)]'
-        : 'bg-[var(--jk-cream-100)] text-[var(--jk-ink-body)]';
+  const resetFilters = () => {
+    setSegment('all');
+    setVerifiedFilter('');
+    setSearch('');
+    setPage(1);
+  };
+
+  const hasFilters = segment !== 'all' || verifiedFilter !== '' || Boolean(search.trim());
+
+  const renderRoleBadge = (u) => {
+    if (u.is_deleted) {
+      return (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-danger-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-danger-text)]">
+            <FiUserX className="h-3 w-3" aria-hidden="true" />
+            <span>Dinonaktifkan</span>
+          </span>
+          <span className="rounded-full bg-[var(--jk-cream-200)] px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--jk-muted)]">
+            {u.role}
+          </span>
+        </div>
+      );
+    }
+    if (u.role === 'admin') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-cream-200)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-wood-600)]">
+          <FiShield className="h-3 w-3" aria-hidden="true" />
+          <span>Admin</span>
+        </span>
+      );
+    }
+    if (u.role === 'pemilik' && u.is_approved) {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-sage-100)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-sage-700)]">
+          <FiHome className="h-3 w-3" aria-hidden="true" />
+          <span>Pemilik Kos</span>
+        </span>
+      );
+    }
+    if (u.role === 'pemilik' && !u.is_approved) {
+      return (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-warn-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-warn-text)]">
+            <FiClock className="h-3 w-3" aria-hidden="true" />
+            <span>Calon Pemilik</span>
+          </span>
+          <span className="text-[10px] font-semibold text-[var(--jk-muted)]">Aktif: Pencari</span>
+        </div>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-cream-100)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-ink-body)]">
+        <FiUser className="h-3 w-3" aria-hidden="true" />
+        <span>Pencari Kos</span>
+      </span>
+    );
+  };
+
+  const renderVerificationPills = (u) => (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {u.is_verified ? (
+        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-success-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--jk-success-text)]">
+          <FiCheck className="h-3 w-3" aria-hidden="true" />
+          <span>Email OK</span>
+        </span>
+      ) : (
+        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-warn-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--jk-warn-text)]">
+          <FiClock className="h-3 w-3" aria-hidden="true" />
+          <span>Email Belum Verif</span>
+        </span>
+      )}
+
+      {!u.is_deleted && u.role === 'pemilik' && u.is_approved && (
+        <span className="inline-flex items-center gap-1 rounded-full border border-[var(--jk-sage-border)] bg-[var(--jk-sage-50)] px-2 py-0.5 text-[10px] font-bold text-[var(--jk-sage-700)]">
+          <FiUserCheck className="h-3 w-3" aria-hidden="true" />
+          <span>Mitra Disetujui</span>
+        </span>
+      )}
+
+      {!u.is_deleted && u.role === 'pemilik' && !u.is_approved && (
+        <span className="inline-flex items-center gap-1 rounded-full border border-[var(--jk-warn-fill)]/35 bg-[var(--jk-warn-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--jk-warn-text)]">
+          <FiClock className="h-3 w-3" aria-hidden="true" />
+          <span>Menunggu ACC</span>
+        </span>
+      )}
+
+      {!u.is_deleted && u.role === 'pencari' && u.partner_rejected_at && (
+        <span className="inline-flex items-center gap-1 rounded-full border border-[var(--jk-danger-fill)]/30 bg-[var(--jk-danger-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--jk-danger-text)]">
+          <FiSlash className="h-3 w-3" aria-hidden="true" />
+          <span>Pengajuan Ditolak</span>
+        </span>
+      )}
+    </div>
+  );
+
+  const renderUserActions = (u, fullWidth = false) => {
+    const isBusy = actionLoadingId === u.id;
+
+    if (u.is_deleted) {
+      return (
+        <span className="jk-tabular inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--jk-muted)]">
+          <FiUserX className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Nonaktif {formatDate(u.deleted_at)}</span>
+        </span>
+      );
+    }
+
+    if (u.role === 'admin') {
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--jk-muted)]">
+          <FiShield className="h-3.5 w-3.5 text-[var(--jk-wood-500)]" aria-hidden="true" />
+          <span>Akun Sistem</span>
+        </span>
+      );
+    }
+
+    const isPendingOwner = u.role === 'pemilik' && !u.is_approved;
+    const isApprovedOwner = u.role === 'pemilik' && u.is_approved;
+
+    return (
+      <div className={`flex flex-wrap items-center gap-1.5 ${fullWidth ? 'w-full' : 'justify-end'}`}>
+        {isPendingOwner && (
+          <>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => setConfirmState({ mode: 'approve', user: u })}
+              className={`min-h-10 rounded-[10px] bg-[var(--jk-sage-600)] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[var(--jk-sage-700)] disabled:opacity-50 ${
+                fullWidth ? 'flex-1' : ''
+              }`}
+            >
+              {isBusy ? 'Memproses...' : 'Setujui'}
+            </button>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => setConfirmState({ mode: 'reject', user: u })}
+              className={`min-h-10 rounded-[10px] border border-[var(--jk-warn-fill)]/45 bg-[var(--jk-warn-bg)] px-3 py-1.5 text-xs font-bold text-[var(--jk-warn-text)] transition-colors hover:opacity-90 disabled:opacity-50 ${
+                fullWidth ? 'flex-1' : ''
+              }`}
+            >
+              Tolak
+            </button>
+          </>
+        )}
+
+        {isApprovedOwner && (
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => setConfirmState({ mode: 'revoke', user: u })}
+            className={`min-h-10 rounded-[10px] border border-[var(--jk-warn-fill)]/40 bg-[var(--jk-warn-bg)] px-3 py-1.5 text-xs font-bold text-[var(--jk-warn-text)] transition-colors hover:opacity-90 disabled:opacity-50 ${
+              fullWidth ? 'flex-1' : ''
+            }`}
+          >
+            {isBusy ? 'Memproses...' : 'Batalkan'}
+          </button>
+        )}
+
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => setConfirmState({ mode: 'delete', user: u })}
+          aria-label={`Hapus akun ${u.name || u.email}`}
+          className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-[10px] border border-[var(--jk-danger-fill)]/45 bg-[var(--jk-danger-bg)] px-3 py-1.5 text-xs font-bold text-[var(--jk-danger-text)] transition-colors hover:bg-[var(--jk-danger-fill)] hover:text-white disabled:opacity-50 ${
+            fullWidth && !isPendingOwner && !isApprovedOwner ? 'w-full' : ''
+          }`}
+        >
+          <FiTrash2 className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Hapus</span>
+        </button>
+      </div>
+    );
+  };
+
+  const modalCopy = (() => {
+    if (!confirmState) return null;
+    const { mode, user: targetUser } = confirmState;
+    const displayName = targetUser.name || targetUser.email;
+
+    if (mode === 'approve') {
+      return {
+        title: 'Setujui Pengajuan Pemilik',
+        tone: 'success',
+        confirmLabel: 'Ya, Setujui Pemilik',
+        confirmClass: 'jk-btn-primary text-xs sm:text-sm',
+        body: (
+          <p>
+            Yakin ingin menyetujui pengajuan pemilik{' '}
+            <strong className="font-bold text-[var(--jk-ink)]">{displayName}</strong>? Akun akan
+            berperan penuh sebagai Pemilik Kos dan dapat mulai mendaftarkan serta mengelola properti
+            di JeJakos.
+          </p>
+        ),
+      };
+    }
+
+    if (mode === 'revoke') {
+      return {
+        title: 'Batalkan Persetujuan Pemilik',
+        tone: 'warn',
+        confirmLabel: 'Ya, Batalkan',
+        confirmClass:
+          'inline-flex min-h-11 items-center rounded-[12px] bg-[var(--jk-warn-fill)] px-4 py-2 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50 sm:text-sm',
+        body: (
+          <p>
+            Yakin ingin membatalkan persetujuan akun pemilik{' '}
+            <strong className="font-bold text-[var(--jk-ink)]">{displayName}</strong>? Akun kembali
+            ke antrean verifikasi dan tidak dapat mempublikasikan kos baru sebelum disetujui ulang.
+          </p>
+        ),
+      };
+    }
+
+    if (mode === 'reject') {
+      return {
+        title: 'Tolak Pengajuan Pemilik',
+        tone: 'warn',
+        confirmLabel: 'Ya, Tolak Pengajuan',
+        confirmClass:
+          'inline-flex min-h-11 items-center rounded-[12px] bg-[var(--jk-warn-fill)] px-4 py-2 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50 sm:text-sm',
+        body: (
+          <p>
+            Yakin ingin menolak pengajuan pemilik dari{' '}
+            <strong className="font-bold text-[var(--jk-ink)]">{displayName}</strong>? Pengajuan
+            akan dikeluarkan dari antrean verifikasi dan akun tetap aktif sebagai{' '}
+            <strong className="font-bold text-[var(--jk-ink)]">Pencari Kos</strong>.
+          </p>
+        ),
+      };
+    }
+
+    return {
+      title: 'Hapus / Nonaktifkan Pengguna',
+      tone: 'danger',
+      confirmLabel: 'Ya, Hapus Pengguna',
+      confirmClass:
+        'inline-flex min-h-11 items-center gap-1.5 rounded-[12px] bg-[var(--jk-danger-fill)] px-4 py-2 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50 sm:text-sm',
+      body: (
+        <div className="space-y-2">
+          <p>
+            Yakin ingin menghapus / menonaktifkan akun{' '}
+            <strong className="font-bold text-[var(--jk-ink)]">{displayName}</strong>?
+          </p>
+          <ul className="list-disc space-y-1 pl-4 text-xs">
+            <li>Akun tidak dapat lagi masuk atau mengakses layanan JeJakos.</li>
+            <li>
+              <strong>Seluruh riwayat pemesanan dan pembayaran tetap tersimpan</strong> untuk rekam
+              jejak transaksi.
+            </li>
+            {targetUser.role === 'pemilik' && (
+              <li>
+                <strong>Seluruh kos milik pemilik ini akan dinonaktifkan</strong> dan pemesanan baru
+                terhadap kos tersebut tidak dapat diajukan.
+              </li>
+            )}
+          </ul>
+        </div>
+      ),
+    };
+  })();
 
   return (
     <div className="flex-1 bg-[var(--jk-cream-50)] py-7 sm:py-8">
       <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
-        <header>
-          <p className="jk-label text-[var(--jk-sage-700)]">Moderasi admin</p>
-          <h1 className="jk-display mt-1 text-[clamp(1.6rem,2vw+0.8rem,2.2rem)] font-semibold leading-tight text-[var(--jk-ink)]">
-            Kelola Pengguna &amp; Verifikasi Pemilik
-          </h1>
-          <p className="mt-1 text-sm text-[var(--jk-muted)]">
-            Tinjau pengajuan akun pemilik kos baru dan pantau seluruh akun terdaftar di JeJakos.
-          </p>
+        {/* Header + Pending Queue Quick Jump */}
+        <header className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
+          <div>
+            <p className="jk-label text-[var(--jk-sage-700)]">Manajemen pengguna</p>
+            <h1 className="jk-display mt-1 text-[clamp(1.6rem,2vw+0.8rem,2.2rem)] font-semibold leading-tight text-[var(--jk-ink)]">
+              Kelola Pengguna &amp; Verifikasi
+            </h1>
+            <p className="mt-1 max-w-2xl text-sm text-[var(--jk-muted)]">
+              Kelompokkan akun berdasarkan peran dan verifikasi, setujui atau tolak calon pemilik, serta nonaktifkan akun bermasalah tanpa menghapus riwayat transaksi.
+            </p>
+          </div>
+
+          {summary.pendingOwners > 0 && segment !== 'pending_owner' && (
+            <button
+              type="button"
+              onClick={() => {
+                setSegment('pending_owner');
+                setPage(1);
+              }}
+              className="inline-flex min-h-11 shrink-0 items-center gap-2 self-start rounded-[12px] border border-[var(--jk-warn-fill)]/45 bg-[var(--jk-warn-bg)] px-4 py-2 text-xs font-bold text-[var(--jk-warn-text)] transition-colors hover:opacity-90 lg:self-auto"
+            >
+              <FiClock className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="jk-tabular">
+                {summary.pendingOwners} Calon Pemilik Menunggu ACC
+              </span>
+            </button>
+          )}
         </header>
 
         {feedback.message && (
@@ -159,109 +484,253 @@ export default function UsersTab() {
           </div>
         )}
 
-        {/* Filter Bar */}
-        <div className="jk-card space-y-3 p-4">
-          <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
+        {/* Role & Verification KPI Strip */}
+        <section
+          aria-label="Ringkasan pengguna berdasarkan peran"
+          className="grid grid-cols-2 gap-3 lg:grid-cols-4"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setSegment('all');
+              setPage(1);
+            }}
+            className={`jk-card jk-card-interactive p-4 text-left ${
+              segment === 'all' ? 'border-[var(--jk-sage-600)] bg-[var(--jk-sage-50)]' : ''
+            }`}
+          >
+            <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--jk-muted)]">
+              <span>Pengguna Aktif</span>
+              <FiUsers className="h-4 w-4 text-[var(--jk-sage-600)]" aria-hidden="true" />
+            </div>
+            <p className="jk-tabular mt-1.5 text-2xl font-extrabold text-[var(--jk-ink)]">
+              {summary.totalActive}
+            </p>
+            <p className="jk-tabular mt-0.5 text-xs text-[var(--jk-muted)]">
+              {summary.verifiedEmailCount} email terverifikasi
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSegment('pending_owner');
+              setPage(1);
+            }}
+            className={`jk-card jk-card-interactive p-4 text-left ${
+              segment === 'pending_owner'
+                ? 'border-[var(--jk-warn-fill)] bg-[var(--jk-warn-bg)]'
+                : summary.pendingOwners > 0
+                  ? 'border-[var(--jk-warn-fill)]/45 bg-[var(--jk-warn-bg)]/60'
+                  : ''
+            }`}
+          >
+            <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--jk-warn-text)]">
+              <span>Calon Pemilik</span>
+              <FiClock className="h-4 w-4 text-[var(--jk-warn-text)]" aria-hidden="true" />
+            </div>
+            <p className="jk-tabular mt-1.5 text-2xl font-extrabold text-[var(--jk-ink)]">
+              {summary.pendingOwners}
+            </p>
+            <p className="mt-0.5 text-xs text-[var(--jk-muted)]">
+              {summary.pendingOwners > 0 ? 'Perlu verifikasi admin' : 'Tidak ada antrean'}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSegment('approved_owner');
+              setPage(1);
+            }}
+            className={`jk-card jk-card-interactive p-4 text-left ${
+              segment === 'approved_owner'
+                ? 'border-[var(--jk-sage-600)] bg-[var(--jk-sage-100)]'
+                : ''
+            }`}
+          >
+            <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--jk-sage-700)]">
+              <span>Pemilik Kos</span>
+              <FiHome className="h-4 w-4 text-[var(--jk-sage-700)]" aria-hidden="true" />
+            </div>
+            <p className="jk-tabular mt-1.5 text-2xl font-extrabold text-[var(--jk-ink)]">
+              {summary.approvedOwners}
+            </p>
+            <p className="mt-0.5 text-xs text-[var(--jk-muted)]">Mitra disetujui admin</p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSegment('pencari');
+              setPage(1);
+            }}
+            className={`jk-card jk-card-interactive p-4 text-left ${
+              segment === 'pencari'
+                ? 'border-[var(--jk-wood-500)] bg-[var(--jk-cream-200)]'
+                : ''
+            }`}
+          >
+            <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--jk-wood-600)]">
+              <span>Pencari Kos</span>
+              <FiUser className="h-4 w-4 text-[var(--jk-wood-600)]" aria-hidden="true" />
+            </div>
+            <p className="jk-tabular mt-1.5 text-2xl font-extrabold text-[var(--jk-ink)]">
+              {summary.pencariCount}
+            </p>
+            <p className="jk-tabular mt-0.5 text-xs text-[var(--jk-muted)]">
+              {summary.deletedCount} akun dinonaktifkan
+            </p>
+          </button>
+        </section>
+
+        {/* Flexible Role Tabs + Verification & Search Controls */}
+        <div className="jk-card space-y-4 p-4">
+          <div className="border-b border-[var(--jk-cream-300)] pb-3">
             <div
               role="tablist"
-              aria-label="Filter status persetujuan pemilik"
+              aria-label="Filter peran dan status akun pengguna"
               className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
-              {APPROVAL_TABS.map((tab) => {
-                const isActive = approvalFilter === tab.id;
+              {ROLE_SEGMENTS.map((tab) => {
+                const isActive = segment === tab.id;
+                const count = summary[tab.countKey] ?? 0;
                 return (
                   <button
-                    key={tab.id || 'all'}
+                    key={tab.id}
                     type="button"
                     role="tab"
                     aria-selected={isActive}
                     onClick={() => {
-                      setApprovalFilter(tab.id);
+                      setSegment(tab.id);
                       setPage(1);
                     }}
-                    className={`relative min-h-10 shrink-0 rounded-[10px] px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                    className={`relative inline-flex min-h-10 shrink-0 items-center gap-2 rounded-[10px] px-3.5 py-1.5 text-xs font-bold transition-colors ${
                       isActive
                         ? 'text-white'
-                        : 'text-[var(--jk-muted)] hover:bg-[var(--jk-cream-100)] hover:text-[var(--jk-ink)]'
+                        : 'border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] text-[var(--jk-ink-body)] hover:border-[var(--jk-sage-border)] hover:text-[var(--jk-ink)]'
                     }`}
                   >
                     {isActive && (
                       <motion.span
-                        layoutId="admin-users-approval-tab"
+                        layoutId="admin-users-role-segment"
                         transition={shouldReduceMotion ? { duration: 0 } : JK_MOTION.springSnappy}
                         className="absolute inset-0 rounded-[10px] bg-[var(--jk-sage-600)]"
                         aria-hidden="true"
                       />
                     )}
                     <span className="relative z-10">{tab.label}</span>
+                    <span
+                      className={`jk-tabular relative z-10 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                        isActive
+                          ? 'bg-white/20 text-white'
+                          : tab.highlightWarn && count > 0
+                            ? 'bg-[var(--jk-warn-bg)] text-[var(--jk-warn-text)]'
+                            : 'bg-[var(--jk-cream-200)] text-[var(--jk-muted)]'
+                      }`}
+                    >
+                      {count}
+                    </span>
                   </button>
                 );
               })}
             </div>
+          </div>
 
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <div className="relative flex-1 sm:w-64">
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="relative flex-1 sm:max-w-sm">
                 <label htmlFor={`${idPrefix}-search`} className="sr-only">
                   Cari nama, email, atau nomor HP
                 </label>
                 <FiSearch
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--jk-muted)]"
+                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--jk-muted)]"
                   aria-hidden="true"
                 />
                 <input
                   id={`${idPrefix}-search`}
-                  type="text"
+                  type="search"
                   value={search}
                   onChange={(e) => {
                     setSearch(e.target.value);
                     setPage(1);
                   }}
-                  placeholder="Cari nama, email, HP..."
-                  className="min-h-10 w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] py-1.5 pl-9 pr-3 text-xs font-medium text-[var(--jk-ink)] placeholder:text-[var(--jk-muted)]"
+                  placeholder="Cari nama, email, atau nomor HP..."
+                  className="min-h-11 w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] py-2 pl-10 pr-3.5 text-xs font-medium text-[var(--jk-ink)] placeholder:text-[var(--jk-muted)] sm:text-sm"
                 />
               </div>
 
               <div>
-                <label htmlFor={`${idPrefix}-role`} className="sr-only">
-                  Filter peran pengguna
+                <label htmlFor={`${idPrefix}-verified`} className="sr-only">
+                  Filter verifikasi email
                 </label>
                 <select
-                  id={`${idPrefix}-role`}
-                  value={roleFilter}
+                  id={`${idPrefix}-verified`}
+                  value={verifiedFilter}
                   onChange={(e) => {
-                    setRoleFilter(e.target.value);
+                    setVerifiedFilter(e.target.value);
                     setPage(1);
                   }}
-                  className="min-h-10 w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3 py-1.5 text-xs font-semibold text-[var(--jk-ink)] sm:w-auto"
+                  className="min-h-11 w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3 py-2 text-xs font-semibold text-[var(--jk-ink)] sm:w-auto"
                 >
-                  <option value="">Semua Peran</option>
-                  <option value="pemilik">Pemilik Kos</option>
-                  <option value="pencari">Pencari Kos</option>
-                  <option value="admin">Admin</option>
+                  <option value="">Semua Verifikasi Email</option>
+                  <option value="true">Email Terverifikasi ({summary.verifiedEmailCount})</option>
+                  <option value="false">Belum Verifikasi ({summary.unverifiedEmailCount})</option>
                 </select>
               </div>
 
-              {(search || roleFilter || approvalFilter) && (
+              {hasFilters && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setSearch('');
-                    setRoleFilter('');
-                    setApprovalFilter('');
-                    setPage(1);
-                  }}
-                  className="min-h-10 px-2 text-xs font-bold text-[var(--jk-danger-text)] underline-offset-4 hover:underline"
+                  onClick={resetFilters}
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-100)] px-3 py-2 text-xs font-bold text-[var(--jk-ink)] hover:bg-[var(--jk-sage-50)]"
                 >
-                  Reset
+                  <FiRotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Reset</span>
                 </button>
               )}
             </div>
+
+            <div className="flex items-center justify-between gap-3 md:justify-end">
+              <span className="jk-tabular text-xs font-semibold text-[var(--jk-muted)]">
+                Menampilkan {users.length} dari {total} akun
+              </span>
+
+              <div
+                role="group"
+                aria-label="Mode tampilan daftar pengguna"
+                className="hidden items-center rounded-[10px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-0.5 md:inline-flex"
+              >
+                <button
+                  type="button"
+                  onClick={() => setViewMode('table')}
+                  aria-pressed={viewMode === 'table'}
+                  className={`inline-flex min-h-9 items-center gap-1.5 rounded-[8px] px-2.5 py-1 text-xs font-bold transition-colors ${
+                    viewMode === 'table'
+                      ? 'bg-[var(--jk-cream-50)] text-[var(--jk-ink)] shadow-xs'
+                      : 'text-[var(--jk-muted)] hover:text-[var(--jk-ink)]'
+                  }`}
+                >
+                  <FiList className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Tabel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('grid')}
+                  aria-pressed={viewMode === 'grid'}
+                  className={`inline-flex min-h-9 items-center gap-1.5 rounded-[8px] px-2.5 py-1 text-xs font-bold transition-colors ${
+                    viewMode === 'grid'
+                      ? 'bg-[var(--jk-cream-50)] text-[var(--jk-ink)] shadow-xs'
+                      : 'text-[var(--jk-muted)] hover:text-[var(--jk-ink)]'
+                  }`}
+                >
+                  <FiGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Kartu</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
-
-        <p className="jk-tabular px-1 text-xs font-semibold text-[var(--jk-muted)]">
-          Menampilkan {users.length} dari {total} pengguna
-        </p>
 
         {/* Data Area */}
         <div className="jk-card overflow-hidden">
@@ -272,7 +741,7 @@ export default function UsersTab() {
                 <div
                   key={i}
                   aria-hidden="true"
-                  className="h-14 animate-pulse rounded-[12px] bg-[var(--jk-cream-200)]"
+                  className="h-16 animate-pulse rounded-[12px] bg-[var(--jk-cream-200)]"
                 />
               ))}
             </div>
@@ -281,190 +750,180 @@ export default function UsersTab() {
               <FiUser className="mx-auto mb-2 h-8 w-8 text-[var(--jk-sage-600)]" aria-hidden="true" />
               <p className="text-sm font-bold text-[var(--jk-ink)]">Tidak ada pengguna ditemukan</p>
               <p className="mt-0.5 text-xs text-[var(--jk-muted)]">
-                Coba ubah filter atau kata kunci pencarian.
+                Coba ubah tab peran, filter verifikasi, atau kata kunci pencarian.
               </p>
             </div>
           ) : (
             <>
-              {/* Desktop Table (>= md) */}
-              <div className="hidden overflow-x-auto md:block">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead>
-                    <tr className="jk-table-header">
-                      <th className="px-4 py-3">Pengguna</th>
-                      <th className="px-4 py-3">Peran</th>
-                      <th className="px-4 py-3">Persetujuan Pemilik</th>
-                      <th className="px-4 py-3">Kontak &amp; Email</th>
-                      <th className="px-4 py-3">Terdaftar</th>
-                      <th className="px-4 py-3 text-right">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--jk-cream-300)]">
-                    {users.map((u) => (
-                      <tr key={u.id} className="hover:bg-[var(--jk-sage-50)]">
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-3">
-                            <UserThumb
-                              src={u.photo_url ? getPhotoUrl(u.photo_url) : null}
-                              name={u.name || u.email}
-                            />
-                            <div className="min-w-0">
-                              <p className="truncate font-bold text-[var(--jk-ink)]">
-                                {u.name || 'Tanpa Nama'}
-                              </p>
-                              <p className="truncate text-[11px] text-[var(--jk-muted)]">
-                                {u.email}
-                              </p>
+              {/* Desktop Table Mode */}
+              {viewMode === 'table' && (
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="jk-table-header">
+                        <th className="px-4 py-3">Pengguna</th>
+                        <th className="px-4 py-3">Peran</th>
+                        <th className="px-4 py-3">Verifikasi</th>
+                        <th className="px-4 py-3">Kontak</th>
+                        <th className="px-4 py-3">Terdaftar</th>
+                        <th className="px-4 py-3 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--jk-cream-300)]">
+                      {users.map((u) => (
+                        <tr
+                          key={u.id}
+                          className={`hover:bg-[var(--jk-sage-50)] ${
+                            u.is_deleted ? 'bg-[var(--jk-cream-100)]/60 opacity-80' : ''
+                          }`}
+                        >
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-3">
+                              <UserThumb
+                                src={u.photo_url ? getPhotoUrl(u.photo_url) : null}
+                                name={u.name || u.email}
+                                dimmed={u.is_deleted}
+                              />
+                              <div className="min-w-0">
+                                <p
+                                  className={`truncate font-bold ${
+                                    u.is_deleted
+                                      ? 'text-[var(--jk-muted)] line-through'
+                                      : 'text-[var(--jk-ink)]'
+                                  }`}
+                                >
+                                  {u.name || 'Tanpa Nama'}
+                                </p>
+                                <p className="truncate text-[11px] text-[var(--jk-muted)]">
+                                  {u.email}
+                                </p>
+                              </div>
                             </div>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          {u.role === 'pemilik' && !u.is_approved ? (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span
-                                className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase ${roleBadgeClass('pencari')}`}
-                              >
-                                pencari
-                              </span>
-                              <span className="text-[11px] font-semibold text-[var(--jk-wood-500)]">
-                                Calon Pemilik
-                              </span>
-                            </div>
-                          ) : (
-                            <span
-                              className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase ${roleBadgeClass(u.role)}`}
-                            >
-                              {u.role}
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3">
-                          {u.role === 'pemilik' ? (
-                            u.is_approved ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-success-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-success-text)]">
-                                <FiCheck className="h-3 w-3" aria-hidden="true" />
-                                <span>Disetujui</span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-warn-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-warn-text)]">
-                                <FiClock className="h-3 w-3" aria-hidden="true" />
-                                <span>Menunggu</span>
-                              </span>
-                            )
-                          ) : (
-                            <span className="text-[11px] text-[var(--jk-muted)]">Bukan Pemilik</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3">
-                          <p className="jk-tabular font-medium text-[var(--jk-ink-body)]">
+                          </td>
+                          <td className="px-4 py-3">{renderRoleBadge(u)}</td>
+                          <td className="px-4 py-3">{renderVerificationPills(u)}</td>
+                          <td className="jk-tabular whitespace-nowrap px-4 py-3 font-medium text-[var(--jk-ink-body)]">
                             {u.phone || '-'}
-                          </p>
-                          <p className="mt-0.5 text-[11px] text-[var(--jk-muted)]">
-                            {u.is_verified ? 'Email terverifikasi' : 'Email belum verifikasi'}
-                          </p>
-                        </td>
-                        <td className="jk-tabular whitespace-nowrap px-4 py-3 text-[var(--jk-muted)]">
-                          {u.created_at
-                            ? new Date(u.created_at).toLocaleDateString('id-ID', {
-                                day: 'numeric',
-                                month: 'short',
-                                year: 'numeric',
-                              })
-                            : '-'}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-right">
-                          {u.role === 'pemilik' && (
-                            <button
-                              type="button"
-                              disabled={actionLoadingId === u.id}
-                              onClick={() => setConfirmTarget(u)}
-                              className={`min-h-10 rounded-[10px] px-3 py-1.5 text-xs font-bold transition-colors disabled:opacity-50 ${
-                                u.is_approved
-                                  ? 'border border-[var(--jk-warn-fill)]/40 bg-[var(--jk-warn-bg)] text-[var(--jk-warn-text)] hover:opacity-90'
-                                  : 'bg-[var(--jk-wood-500)] text-white hover:bg-[var(--jk-wood-600)]'
+                          </td>
+                          <td className="jk-tabular whitespace-nowrap px-4 py-3 text-[var(--jk-muted)]">
+                            {formatDate(u.created_at)}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3 text-right">
+                            {renderUserActions(u)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Desktop Card Grid Mode */}
+              {viewMode === 'grid' && (
+                <div className="hidden grid-cols-2 gap-4 p-4 md:grid lg:grid-cols-3">
+                  {users.map((u) => (
+                    <article
+                      key={u.id}
+                      className={`flex flex-col justify-between gap-4 rounded-[16px] border p-4 transition-colors ${
+                        u.is_deleted
+                          ? 'border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)]/70 opacity-85'
+                          : u.role === 'pemilik' && !u.is_approved
+                            ? 'border-[var(--jk-warn-fill)]/45 bg-[var(--jk-warn-bg)]/30'
+                            : 'border-[var(--jk-cream-300)] bg-[var(--jk-cream-50)] hover:border-[var(--jk-sage-border)]'
+                      }`}
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-start gap-3">
+                          <UserThumb
+                            src={u.photo_url ? getPhotoUrl(u.photo_url) : null}
+                            name={u.name || u.email}
+                            dimmed={u.is_deleted}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p
+                              className={`truncate text-sm font-bold ${
+                                u.is_deleted
+                                  ? 'text-[var(--jk-muted)] line-through'
+                                  : 'text-[var(--jk-ink)]'
                               }`}
                             >
-                              {actionLoadingId === u.id
-                                ? 'Memproses...'
-                                : u.is_approved
-                                  ? 'Batalkan'
-                                  : 'Setujui Pemilik'}
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                              {u.name || 'Tanpa Nama'}
+                            </p>
+                            <div className="mt-1">{renderRoleBadge(u)}</div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5 rounded-[12px] bg-[var(--jk-cream-100)] p-3 text-xs text-[var(--jk-ink-body)]">
+                          <p className="flex items-center gap-2 truncate">
+                            <FiMail className="h-3.5 w-3.5 shrink-0 text-[var(--jk-muted)]" aria-hidden="true" />
+                            <span className="truncate">{u.email}</span>
+                          </p>
+                          <p className="jk-tabular flex items-center gap-2">
+                            <FiPhone className="h-3.5 w-3.5 shrink-0 text-[var(--jk-muted)]" aria-hidden="true" />
+                            <span>{u.phone || 'Belum ada nomor HP'}</span>
+                          </p>
+                          <p className="jk-tabular text-[11px] text-[var(--jk-muted)]">
+                            Bergabung {formatDate(u.created_at)}
+                          </p>
+                        </div>
+
+                        {renderVerificationPills(u)}
+                      </div>
+
+                      <div className="border-t border-[var(--jk-cream-300)] pt-3">
+                        {renderUserActions(u, true)}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
 
               {/* Mobile Vertical Cards (< md) */}
               <div className="divide-y divide-[var(--jk-cream-300)] md:hidden">
                 {users.map((u) => (
-                  <div key={u.id} className="space-y-3 p-4">
+                  <div
+                    key={u.id}
+                    className={`space-y-3 p-4 ${
+                      u.is_deleted ? 'bg-[var(--jk-cream-100)]/60 opacity-85' : ''
+                    }`}
+                  >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">
                         <UserThumb
                           src={u.photo_url ? getPhotoUrl(u.photo_url) : null}
                           name={u.name || u.email}
+                          dimmed={u.is_deleted}
                         />
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-bold text-[var(--jk-ink)]">
+                          <p
+                            className={`truncate text-sm font-bold ${
+                              u.is_deleted
+                                ? 'text-[var(--jk-muted)] line-through'
+                                : 'text-[var(--jk-ink)]'
+                            }`}
+                          >
                             {u.name || 'Tanpa Nama'}
                           </p>
                           <p className="truncate text-xs text-[var(--jk-muted)]">{u.email}</p>
                         </div>
                       </div>
-                      <div className="flex shrink-0 flex-col items-end gap-1">
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${roleBadgeClass(
-                            u.role === 'pemilik' && !u.is_approved ? 'pencari' : u.role
-                          )}`}
-                        >
-                          {u.role === 'pemilik' && !u.is_approved ? 'pencari' : u.role}
-                        </span>
-                        {u.role === 'pemilik' && !u.is_approved && (
-                          <span className="text-[10px] font-semibold text-[var(--jk-wood-500)]">
-                            Calon Pemilik
-                          </span>
-                        )}
-                      </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--jk-muted)]">
-                      <span className="jk-tabular">{u.phone || 'Tanpa nomor HP'}</span>
-                      {u.role === 'pemilik' &&
-                        (u.is_approved ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-success-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-success-text)]">
-                            <FiCheck className="h-3 w-3" aria-hidden="true" />
-                            <span>Disetujui</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-warn-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-warn-text)]">
-                            <FiClock className="h-3 w-3" aria-hidden="true" />
-                            <span>Menunggu</span>
-                          </span>
-                        ))}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {renderRoleBadge(u)}
+                      <span className="jk-tabular text-xs text-[var(--jk-muted)]">
+                        {u.phone || 'Tanpa nomor HP'}
+                      </span>
                     </div>
 
-                    {u.role === 'pemilik' && (
-                      <button
-                        type="button"
-                        disabled={actionLoadingId === u.id}
-                        onClick={() => setConfirmTarget(u)}
-                        className={`min-h-11 w-full rounded-[10px] px-3 py-2 text-xs font-bold transition-colors disabled:opacity-50 ${
-                          u.is_approved
-                            ? 'border border-[var(--jk-warn-fill)]/40 bg-[var(--jk-warn-bg)] text-[var(--jk-warn-text)]'
-                            : 'bg-[var(--jk-wood-500)] text-white hover:bg-[var(--jk-wood-600)]'
-                        }`}
-                      >
-                        {actionLoadingId === u.id
-                          ? 'Memproses...'
-                          : u.is_approved
-                            ? 'Batalkan Persetujuan'
-                            : 'Setujui Pemilik'}
-                      </button>
-                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {renderVerificationPills(u)}
+                      <span className="jk-tabular text-[11px] text-[var(--jk-muted)]">
+                        {formatDate(u.created_at)}
+                      </span>
+                    </div>
+
+                    <div className="pt-1">{renderUserActions(u, true)}</div>
                   </div>
                 ))}
               </div>
@@ -499,22 +958,31 @@ export default function UsersTab() {
         </div>
       </div>
 
-      {/* Confirmation Modal */}
+      {/* Action Confirmation Modal */}
       <AnimatedModal
-        isOpen={Boolean(confirmTarget)}
+        isOpen={Boolean(confirmState)}
         onClose={() => {
-          if (!actionLoadingId) setConfirmTarget(null);
+          if (!actionLoadingId) setConfirmState(null);
         }}
-        title={
-          confirmTarget?.is_approved ? 'Batalkan Persetujuan Pemilik' : 'Setujui Akun Pemilik'
-        }
-        subtitle={confirmTarget?.name || confirmTarget?.email}
+        title={modalCopy?.title || 'Konfirmasi Aksi'}
+        subtitle={confirmState?.user?.name || confirmState?.user?.email}
         maxWidthClass="max-w-md"
       >
-        {confirmTarget && (
+        {confirmState && modalCopy && (
           <div className="space-y-4">
-            <div className="flex items-start gap-3 rounded-[12px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-4 text-sm leading-relaxed text-[var(--jk-ink-body)]">
-              {confirmTarget.is_approved ? (
+            <div
+              className={`flex items-start gap-3 rounded-[12px] border p-4 text-sm leading-relaxed ${
+                modalCopy.tone === 'danger'
+                  ? 'border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] text-[var(--jk-danger-text)]'
+                  : 'border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] text-[var(--jk-ink-body)]'
+              }`}
+            >
+              {modalCopy.tone === 'danger' ? (
+                <FiTrash2
+                  className="mt-0.5 h-5 w-5 shrink-0 text-[var(--jk-danger-text)]"
+                  aria-hidden="true"
+                />
+              ) : modalCopy.tone === 'warn' ? (
                 <FiAlertTriangle
                   className="mt-0.5 h-5 w-5 shrink-0 text-[var(--jk-warn-text)]"
                   aria-hidden="true"
@@ -525,33 +993,14 @@ export default function UsersTab() {
                   aria-hidden="true"
                 />
               )}
-              <p>
-                {confirmTarget.is_approved ? (
-                  <>
-                    Yakin ingin membatalkan persetujuan akun{' '}
-                    <strong className="font-bold text-[var(--jk-ink)]">
-                      {confirmTarget.name || confirmTarget.email}
-                    </strong>
-                    ? Pemilik tidak dapat mempublikasikan kos baru sebelum disetujui ulang.
-                  </>
-                ) : (
-                  <>
-                    Yakin ingin menyetujui pengajuan pemilik{' '}
-                    <strong className="font-bold text-[var(--jk-ink)]">
-                      {confirmTarget.name || confirmTarget.email}
-                    </strong>
-                    ? Peran akun akan berubah dari Pencari menjadi Pemilik Kos dan dapat mulai
-                    mengelola properti di JeJakos.
-                  </>
-                )}
-              </p>
+              <div>{modalCopy.body}</div>
             </div>
 
             <div className="flex items-center justify-end gap-2 border-t border-[var(--jk-cream-300)] pt-4">
               <button
                 type="button"
                 disabled={Boolean(actionLoadingId)}
-                onClick={() => setConfirmTarget(null)}
+                onClick={() => setConfirmState(null)}
                 className="jk-btn-outline text-xs sm:text-sm"
               >
                 Batal
@@ -560,17 +1009,9 @@ export default function UsersTab() {
                 type="button"
                 disabled={Boolean(actionLoadingId)}
                 onClick={handleConfirmAction}
-                className={
-                  confirmTarget.is_approved
-                    ? 'inline-flex min-h-11 items-center rounded-[12px] bg-[var(--jk-warn-fill)] px-4 py-2 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50 sm:text-sm'
-                    : 'jk-btn-primary text-xs sm:text-sm'
-                }
+                className={modalCopy.confirmClass}
               >
-                {actionLoadingId === confirmTarget.id
-                  ? 'Memproses...'
-                  : confirmTarget.is_approved
-                    ? 'Ya, Batalkan'
-                    : 'Ya, Setujui Pemilik'}
+                {actionLoadingId === confirmState.user.id ? 'Memproses...' : modalCopy.confirmLabel}
               </button>
             </div>
           </div>

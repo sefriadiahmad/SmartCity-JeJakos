@@ -1,10 +1,13 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  FiArrowDownLeft,
+  FiArrowUpRight,
   FiCheck,
   FiCheckCircle,
   FiChevronRight,
   FiClock,
+  FiEye,
   FiHome,
   FiShield,
   FiStar,
@@ -253,6 +256,79 @@ export default function AdminDashboard() {
               <p className="mt-0.5 text-xs text-[var(--jk-muted)]">{c.sub}</p>
             </Link>
           ))}
+        </section>
+
+        {/* Complaint Monitoring Summary Strip (Read-Only) */}
+        <section
+          aria-label="Ringkasan pemantauan pengaduan"
+          className="jk-card p-5"
+        >
+          <div className="flex flex-col justify-between gap-3 border-b border-[var(--jk-cream-300)] pb-4 sm:flex-row sm:items-center">
+            <div>
+              <p className="jk-label inline-flex items-center gap-1.5 text-[var(--jk-sage-700)]">
+                <FiEye className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Pemantauan & penanganan pengaduan</span>
+              </p>
+              <h2 className="jk-display mt-1 text-lg font-semibold text-[var(--jk-ink)]">
+                Arus Pengaduan Masuk & Keluar
+              </h2>
+            </div>
+            <Link
+              to="/admin/complaints"
+              className="inline-flex min-h-10 items-center gap-1 self-start text-xs font-bold text-[var(--jk-sage-700)] underline-offset-4 hover:text-[var(--jk-ink)] hover:underline sm:self-auto"
+            >
+              <span>Kelola & Pantau</span>
+              <FiChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="rounded-[12px] border border-[var(--jk-warn-fill)]/30 bg-[var(--jk-warn-bg)] p-3.5">
+              <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--jk-warn-text)]">
+                <span>Masuk</span>
+                <FiArrowDownLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              </div>
+              <p className="jk-tabular mt-1 text-xl font-extrabold text-[var(--jk-ink)]">
+                {data.complaintSummary?.incoming ?? 0}
+              </p>
+              <p className="jk-tabular mt-0.5 text-[11px] text-[var(--jk-muted)]">
+                {data.complaintSummary?.open ?? 0} baru, {data.complaintSummary?.in_progress ?? 0} ditangani
+              </p>
+            </div>
+            <div className="rounded-[12px] border border-[var(--jk-success-text)]/20 bg-[var(--jk-success-bg)] p-3.5">
+              <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--jk-success-text)]">
+                <span>Keluar / Selesai</span>
+                <FiArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </div>
+              <p className="jk-tabular mt-1 text-xl font-extrabold text-[var(--jk-ink)]">
+                {data.complaintSummary?.outgoing ?? 0}
+              </p>
+              <p className="mt-0.5 text-[11px] text-[var(--jk-muted)]">Tiket sudah selesai</p>
+            </div>
+            <div className="rounded-[12px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-3.5">
+              <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--jk-wood-600)]">
+                <span>Ke Admin</span>
+                <FiShield className="h-3.5 w-3.5" aria-hidden="true" />
+              </div>
+              <p className="jk-tabular mt-1 text-xl font-extrabold text-[var(--jk-ink)]">
+                {data.complaintSummary?.toAdmin ?? 0}
+              </p>
+              <p className="jk-tabular mt-0.5 text-[11px] text-[var(--jk-muted)]">
+                {data.complaintSummary?.toAdminIncoming ?? 0} masuk, {data.complaintSummary?.toAdminOutgoing ?? 0} selesai
+              </p>
+            </div>
+            <div className="rounded-[12px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-3.5">
+              <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--jk-sage-700)]">
+                <span>Ke Pemilik Kos</span>
+                <FiHome className="h-3.5 w-3.5" aria-hidden="true" />
+              </div>
+              <p className="jk-tabular mt-1 text-xl font-extrabold text-[var(--jk-ink)]">
+                {data.complaintSummary?.toOwner ?? 0}
+              </p>
+              <p className="jk-tabular mt-0.5 text-[11px] text-[var(--jk-muted)]">
+                {data.complaintSummary?.toOwnerIncoming ?? 0} masuk, {data.complaintSummary?.toOwnerOutgoing ?? 0} selesai
+              </p>
+            </div>
+          </div>
         </section>
 
         {/* Charts Row 1 */}

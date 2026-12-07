@@ -32,6 +32,7 @@ async function runTests() {
   let testKosId = null;
   let testRoomId = null;
   let testBookingId = null;
+  let testInvoiceId = null;
   let testReviewId = null;
 
   try {
@@ -337,9 +338,162 @@ async function runTests() {
     assert.strictEqual(delCheckRes.status, 404);
     testReviewId = null;
 
+    // 8. Reject listing, Reject pending owner, Soft-delete users preserving booking/invoice history
+    console.log('8. Testing Reject Listing, Reject Owner, & Soft-Delete User with history preservation...');
+
+    // 8a. Reject kos listing
+    const rejectKosRes = await fetch(`${baseUrl}/kos/${testKosId}/reject`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.strictEqual(rejectKosRes.status, 200);
+    const rejectKosData = await rejectKosRes.json();
+    assert.strictEqual(rejectKosData.kos.is_approved, false);
+    assert.strictEqual(rejectKosData.kos.approval_status, 'rejected');
+    assert.strictEqual(rejectKosData.kos.status, 'inactive');
+
+    // Booking on rejected listing must fail (400)
+    const bookingOnRejectedRes = await fetch(`http://localhost:${port}/api/bookings`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${pencariToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ room_id: testRoomId, check_in_date: '2026-12-20' }),
+    });
+    assert.strictEqual(bookingOnRejectedRes.status, 400);
+
+    // Re-approve kos listing so we can test owner soft-delete deactivation next
+    const reapproveKosRes = await fetch(`${baseUrl}/kos/${testKosId}/approve`, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ is_approved: true }),
+    });
+    assert.strictEqual(reapproveKosRes.status, 200);
+    assert.strictEqual((await reapproveKosRes.json()).kos.approval_status, 'approved');
+
+    // 8b. Reject pending owner application
+    await db.execute("UPDATE users SET role = 'pemilik', is_approved = 0 WHERE id = ?", [
+      testPencariId,
+    ]);
+    const rejectOwnerRes = await fetch(`${baseUrl}/users/${testPencariId}/reject`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.strictEqual(rejectOwnerRes.status, 200);
+    const rejectOwnerData = await rejectOwnerRes.json();
+    assert.strictEqual(rejectOwnerData.user.role, 'pencari');
+    assert.strictEqual(rejectOwnerData.user.is_approved, false);
+    assert.ok(rejectOwnerData.user.partner_rejected_at);
+
+    // Rejected user CAN re-apply to become partner via POST /api/auth/become-partner
+    const rejectedUserToken = jwt.sign(
+      { id: testPencariId, email: 'rejected@test.local', role: 'pencari' },
+      process.env.JWT_SECRET
+    );
+    const reapplyRes = await fetch(`http://localhost:${port}/api/auth/become-partner`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${rejectedUserToken}` },
+    });
+    assert.strictEqual(reapplyRes.status, 200);
+    const reapplyData = await reapplyRes.json();
+    assert.strictEqual(reapplyData.user.partner_pending, true);
+    assert.strictEqual(reapplyData.user.partner_rejected, false);
+    // Reject again so testPencariId is back to pencari for subsequent delete test
+    const rejectAgainRes = await fetch(`${baseUrl}/users/${testPencariId}/reject`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.strictEqual(rejectAgainRes.status, 200);
+
+    // 8c. Assign testKosId to testPemilikId and create an invoice on testBookingId
+    // to verify payment + booking history persists after soft-delete & kos becomes unbookable
+    await db.execute('UPDATE kos SET owner_id = ? WHERE id = ?', [testPemilikId, testKosId]);
+    const [invRes] = await db.execute(
+      `INSERT INTO invoices (booking_id, amount, due_date, status, payment_method)
+       VALUES (?, 900000, '2026-12-01', 'paid', 'manual')`,
+      [testBookingId]
+    );
+    testInvoiceId = invRes.insertId;
+
+    // Admin cannot delete self or another admin
+    const delSelfRes = await fetch(`${baseUrl}/users/1`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.strictEqual(delSelfRes.status, 400);
+
+    // Soft-delete owner (testPemilikId)
+    const delOwnerRes = await fetch(`${baseUrl}/users/${testPemilikId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.strictEqual(delOwnerRes.status, 200);
+    const delOwnerData = await delOwnerRes.json();
+    assert.strictEqual(delOwnerData.user.is_deleted, true);
+    assert.ok(delOwnerData.deactivatedKosCount >= 1);
+
+    // Booking & invoice history MUST still exist
+    const [[bookingStillThere]] = await db.execute('SELECT id FROM bookings WHERE id = ?', [
+      testBookingId,
+    ]);
+    const [[invoiceStillThere]] = await db.execute('SELECT id FROM invoices WHERE id = ?', [
+      testInvoiceId,
+    ]);
+    assert.ok(bookingStillThere, 'Booking history should be preserved after soft-delete');
+    assert.ok(invoiceStillThere, 'Invoice/payment history should be preserved after soft-delete');
+
+    // New booking against deactivated owner's kos MUST be blocked (400)
+    const bookingDeletedOwnerRes = await fetch(`http://localhost:${port}/api/bookings`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${pencariToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ room_id: testRoomId, check_in_date: '2026-12-25' }),
+    });
+    assert.strictEqual(bookingDeletedOwnerRes.status, 400);
+
+    // Deleted owner's token is rejected (403)
+    const deletedOwnerToken = jwt.sign(
+      { id: testPemilikId, email: 'deleted@test.local', role: 'pemilik' },
+      process.env.JWT_SECRET
+    );
+    const deletedMeRes = await fetch(`http://localhost:${port}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${deletedOwnerToken}` },
+    });
+    assert.strictEqual(deletedMeRes.status, 403);
+
+    // Soft-delete pencari (testPencariId)
+    const delPencariRes = await fetch(`${baseUrl}/users/${testPencariId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.strictEqual(delPencariRes.status, 200);
+
+    // Verify segment='deleted' returns the deactivated users and summary is populated
+    const deletedSegRes = await fetch(`${baseUrl}/users?segment=deleted&limit=50`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.strictEqual(deletedSegRes.status, 200);
+    const deletedSegData = await deletedSegRes.json();
+    assert.ok(deletedSegData.summary && typeof deletedSegData.summary.deletedCount === 'number');
+    assert.ok(deletedSegData.data.some((u) => u.id === testPemilikId));
+    assert.ok(deletedSegData.data.some((u) => u.id === testPencariId));
+
+    // Clean up test invoice before booking cleanup
+    await db.execute('DELETE FROM invoices WHERE id = ?', [testInvoiceId]);
+    testInvoiceId = null;
+
     console.log('ALL ADMIN TESTS PASSED!');
   } finally {
     // Cleanup test records
+    if (testInvoiceId) {
+      await db.execute('DELETE FROM invoices WHERE id = ?', [testInvoiceId]);
+    }
     if (testReviewId) {
       await db.execute('DELETE FROM reviews WHERE id = ?', [testReviewId]);
     }

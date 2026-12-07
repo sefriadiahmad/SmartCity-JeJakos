@@ -85,6 +85,7 @@ export default function DashboardLayout() {
           { to: '/admin/kos', label: 'Data Kos', Icon: FiHome },
           { to: '/admin/rooms', label: 'Daftar Kamar', Icon: FiLayers },
           { to: '/admin/reviews', label: 'Ulasan', Icon: FiBookOpen },
+          { to: '/admin/complaints', label: 'Pantau Pengaduan', Icon: FiAlertCircle },
         ]
       : user?.role === 'pemilik'
         ? [
@@ -100,11 +101,17 @@ export default function DashboardLayout() {
             { to: '/invoices', label: 'Tagihan Saya', Icon: FiBookOpen },
           ];
 
-  const accountLinks = [
-    { to: '/conversations', label: 'Pesan', Icon: FiMessageCircle },
-    { to: '/complaints', label: 'Pengaduan', Icon: FiAlertCircle },
-    { to: '/profile', label: 'Profil Saya', Icon: FiSettings },
-  ];
+  const accountLinks =
+    user?.role === 'admin'
+      ? [
+          { to: '/conversations', label: 'Pesan', Icon: FiMessageCircle },
+          { to: '/profile', label: 'Profil Saya', Icon: FiSettings },
+        ]
+      : [
+          { to: '/conversations', label: 'Pesan', Icon: FiMessageCircle },
+          { to: '/complaints', label: 'Pengaduan', Icon: FiAlertCircle },
+          { to: '/profile', label: 'Profil Saya', Icon: FiSettings },
+        ];
 
   const titleByPath = {
     '/bookings': 'Pemesanan Saya',
@@ -113,6 +120,7 @@ export default function DashboardLayout() {
     '/invoices': 'Tagihan Saya',
     '/conversations': 'Pesan',
     '/complaints': 'Pengaduan',
+    '/complaints/admin': 'Pengaduan',
     '/profile': 'Profil Saya',
     '/dashboard': 'Kelola Kos',
     '/dashboard/ringkasan': 'Ringkasan Pemilik',
@@ -121,6 +129,7 @@ export default function DashboardLayout() {
     '/admin/kos': 'Data Kos',
     '/admin/rooms': 'Daftar Kamar',
     '/admin/reviews': 'Moderasi Ulasan',
+    '/admin/complaints': 'Pantau Pengaduan',
   };
 
   const pemilikTabTitles = { bookings: 'Pesanan Masuk', invoices: 'Tagihan Penghuni' };

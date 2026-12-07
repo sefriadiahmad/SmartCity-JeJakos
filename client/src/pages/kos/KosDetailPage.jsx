@@ -389,7 +389,16 @@ export default function KosDetailPage() {
   const secondaryPhotos = photos.slice(1, 5);
   const currentModalPhoto = photos[activePhotoIndex] || photos[0];
 
+  const isListingBookable =
+    Boolean(kos.is_approved) && kos.status === 'active' && !kos.owner_is_deleted;
+  const bookingBlockReason = kos.owner_is_deleted
+    ? 'Akun pemilik kos ini telah dinonaktifkan sehingga pemesanan tidak dapat diajukan.'
+    : !kos.is_approved || kos.status !== 'active'
+      ? 'Listing kos ini sedang tidak aktif atau belum terverifikasi sehingga pemesanan tidak dapat diajukan.'
+      : '';
+
   const openBookingForActiveRoom = () => {
+    if (!isListingBookable) return;
     setBookingModalRoom(
       activeRoom && activeRoom.is_available
         ? activeRoom
@@ -863,17 +872,19 @@ export default function KosDetailPage() {
                                 )}
                                 <button
                                   type="button"
+                                  disabled={!isListingBookable}
                                   onClick={() => {
+                                    if (!isListingBookable) return;
                                     setSelectedRoomId(room.id);
                                     setBookingModalRoom(room);
                                   }}
-                                  className={`min-h-10 rounded-[10px] border px-3.5 py-2 text-xs font-bold transition-colors ${
+                                  className={`min-h-10 rounded-[10px] border px-3.5 py-2 text-xs font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                                     isSelected
                                       ? 'border-[var(--jk-sage-700)] bg-[var(--jk-sage-700)] text-white hover:bg-[var(--jk-sage-900)]'
                                       : 'border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] text-[var(--jk-ink)] hover:border-[var(--jk-sage-border)] hover:bg-[var(--jk-sage-50)]'
                                   }`}
                                 >
-                                  Pesan Unit Ini
+                                  {isListingBookable ? 'Pesan Unit Ini' : 'Tidak Dapat Dipesan'}
                                 </button>
                               </>
                             ) : (
@@ -984,18 +995,29 @@ export default function KosDetailPage() {
                 </div>
               )}
 
+              {bookingBlockReason && (
+                <div
+                  role="status"
+                  className="rounded-[10px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] p-3 text-xs font-medium text-[var(--jk-danger-text)]"
+                >
+                  {bookingBlockReason}
+                </div>
+              )}
+
               <div className="space-y-2.5 border-t border-[var(--jk-sage-200)] pt-4">
                 <button
                   type="button"
                   onClick={openBookingForActiveRoom}
-                  disabled={availableRoomsCount === 0}
-                  className="jk-btn-primary w-full text-sm"
+                  disabled={!isListingBookable || availableRoomsCount === 0}
+                  className="jk-btn-primary w-full text-sm disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {availableRoomsCount > 0
-                    ? displayRoomLabel
-                      ? `Pesan ${displayRoomLabel}`
-                      : 'Pesan Kamar Sekarang'
-                    : 'Kamar Saat Ini Penuh'}
+                  {!isListingBookable
+                    ? 'Pemesanan Tidak Tersedia'
+                    : availableRoomsCount > 0
+                      ? displayRoomLabel
+                        ? `Pesan ${displayRoomLabel}`
+                        : 'Pesan Kamar Sekarang'
+                      : 'Kamar Saat Ini Penuh'}
                 </button>
 
                 <button
@@ -1069,10 +1091,14 @@ export default function KosDetailPage() {
             <button
               type="button"
               onClick={openBookingForActiveRoom}
-              disabled={availableRoomsCount === 0}
-              className="jk-btn-primary min-h-11 px-4 text-xs"
+              disabled={!isListingBookable || availableRoomsCount === 0}
+              className="jk-btn-primary min-h-11 px-4 text-xs disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {availableRoomsCount > 0 ? 'Pesan Kamar' : 'Penuh'}
+              {!isListingBookable
+                ? 'Nonaktif'
+                : availableRoomsCount > 0
+                  ? 'Pesan Kamar'
+                  : 'Penuh'}
             </button>
           </div>
         </div>

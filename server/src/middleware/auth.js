@@ -19,6 +19,9 @@ async function resolveSessionUser(decoded) {
   try {
     const dbUser = await UserModel.findById(decoded.id);
     if (!dbUser) return decoded;
+    if (dbUser.deleted_at) {
+      return { isDeleted: true };
+    }
     const isApproved = Boolean(dbUser.is_approved);
     const partnerPending = dbUser.role === 'pemilik' && !isApproved;
     const effectiveRole = partnerPending ? 'pencari' : dbUser.role;
@@ -43,7 +46,11 @@ const auth = async (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = await resolveSessionUser(decoded);
+    const resolved = await resolveSessionUser(decoded);
+    if (resolved?.isDeleted) {
+      return res.status(403).json({ error: 'Akun Anda telah dinonaktifkan oleh admin' });
+    }
+    req.user = resolved;
     next();
   } catch (err) {
     next(err);
@@ -58,7 +65,10 @@ auth.optional = async (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = await resolveSessionUser(decoded);
+    const resolved = await resolveSessionUser(decoded);
+    if (!resolved?.isDeleted) {
+      req.user = resolved;
+    }
   } catch {
     // ignore invalid token for optional auth
   }

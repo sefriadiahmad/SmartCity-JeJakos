@@ -21,9 +21,10 @@ const KosModel = {
       await conn.beginTransaction();
 
       const pointWkt = `POINT(${parseFloat(latitude)} ${parseFloat(longitude)})`;
+      const approvalStatus = is_approved ? 'approved' : 'pending';
       const [res] = await conn.execute(
-        `INSERT INTO kos (owner_id, name, address, location, district, type, description, is_approved, status)
-         VALUES (?, ?, ?, ST_GeomFromText(?, 4326), ?, ?, ?, ?, ?)`,
+        `INSERT INTO kos (owner_id, name, address, location, district, type, description, is_approved, approval_status, status)
+         VALUES (?, ?, ?, ST_GeomFromText(?, 4326), ?, ?, ?, ?, ?, ?)`,
         [
           owner_id,
           name,
@@ -33,6 +34,7 @@ const KosModel = {
           type,
           description,
           is_approved ? 1 : 0,
+          approvalStatus,
           status,
         ]
       );
@@ -70,9 +72,10 @@ const KosModel = {
         ST_Latitude(k.location) AS latitude,
         ST_Longitude(k.location) AS longitude,
         k.district, k.type, k.description,
-        k.is_approved, k.status,
+        k.is_approved, k.approval_status, k.status,
         k.created_at, k.updated_at,
-        u.name AS owner_name, u.phone AS owner_phone, u.photo_url AS owner_photo
+        u.name AS owner_name, u.phone AS owner_phone, u.photo_url AS owner_photo,
+        u.deleted_at AS owner_deleted_at
       FROM kos k
       JOIN users u ON k.owner_id = u.id
       WHERE k.id = ?
@@ -142,6 +145,8 @@ const KosModel = {
       latitude: parseFloat(kos.latitude),
       longitude: parseFloat(kos.longitude),
       is_approved: Boolean(kos.is_approved),
+      approval_status: kos.approval_status || (kos.is_approved ? 'approved' : 'pending'),
+      owner_is_deleted: Boolean(kos.owner_deleted_at),
       facilities,
       photos,
       primary_photo: photos[0]?.photo_url || null,
@@ -165,6 +170,8 @@ const KosModel = {
     owner_id = null,
     status = null,
     is_approved = null,
+    approval_status = null,
+    include_deleted_owners = false,
     facility_ids = [],
     min_price = null,
     max_price = null,
@@ -181,10 +188,16 @@ const KosModel = {
     const whereConditions = [];
     const params = [];
 
+    if (!include_deleted_owners) {
+      whereConditions.push('u.deleted_at IS NULL');
+    }
+
     if (search) {
-      whereConditions.push('(k.name LIKE ? OR k.address LIKE ? OR k.district LIKE ? OR k.description LIKE ?)');
+      whereConditions.push(
+        '(k.name LIKE ? OR k.address LIKE ? OR k.district LIKE ? OR k.description LIKE ? OR u.name LIKE ?)'
+      );
       const pattern = `%${search}%`;
-      params.push(pattern, pattern, pattern, pattern);
+      params.push(pattern, pattern, pattern, pattern, pattern);
     }
 
     if (district) {
@@ -210,6 +223,11 @@ const KosModel = {
     if (is_approved !== null && is_approved !== undefined) {
       whereConditions.push('k.is_approved = ?');
       params.push(is_approved ? 1 : 0);
+    }
+
+    if (approval_status && ['pending', 'approved', 'rejected'].includes(approval_status)) {
+      whereConditions.push('k.approval_status = ?');
+      params.push(approval_status);
     }
 
     if (Array.isArray(facility_ids) && facility_ids.length > 0) {
@@ -307,9 +325,9 @@ const KosModel = {
         ST_Longitude(k.location) AS longitude,
         ${distanceSelect}
         k.district, k.type, k.description,
-        k.is_approved, k.status,
+        k.is_approved, k.approval_status, k.status,
         k.created_at, k.updated_at,
-        u.name AS owner_name, u.phone AS owner_phone,
+        u.name AS owner_name, u.phone AS owner_phone, u.deleted_at AS owner_deleted_at,
         COALESCE(MIN(r.price), 0) AS min_price,
         COUNT(DISTINCT r.id) AS total_rooms,
         COUNT(DISTINCT CASE WHEN r.is_available = 1 THEN r.id END) AS available_rooms,
@@ -378,6 +396,8 @@ const KosModel = {
         latitude: parseFloat(k.latitude),
         longitude: parseFloat(k.longitude),
         is_approved: Boolean(k.is_approved),
+        approval_status: k.approval_status || (k.is_approved ? 'approved' : 'pending'),
+        owner_is_deleted: Boolean(k.owner_deleted_at),
         min_price: parseFloat(k.min_price),
         avg_rating: Number(parseFloat(k.avg_rating).toFixed(1)),
         total_reviews: parseInt(k.total_reviews, 10),
@@ -441,6 +461,14 @@ const KosModel = {
       if (fields.is_approved !== undefined) {
         updates.push('is_approved = ?');
         values.push(fields.is_approved ? 1 : 0);
+        if (fields.approval_status === undefined) {
+          updates.push('approval_status = ?');
+          values.push(fields.is_approved ? 'approved' : 'pending');
+        }
+      }
+      if (fields.approval_status !== undefined) {
+        updates.push('approval_status = ?');
+        values.push(fields.approval_status);
       }
       if (fields.latitude !== undefined && fields.longitude !== undefined) {
         updates.push('location = ST_GeomFromText(?, 4326)');
@@ -561,6 +589,37 @@ const KosModel = {
   async findAllFacilities() {
     const [rows] = await db.execute('SELECT id, name FROM facilities ORDER BY id ASC');
     return rows;
+  },
+
+  async getAdminSummary() {
+    const [[row]] = await db.execute(
+      `SELECT
+        COUNT(*) AS total,
+        COALESCE(SUM(CASE WHEN k.approval_status = 'pending' AND u.deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS pending,
+        COALESCE(SUM(CASE WHEN k.approval_status = 'approved' AND u.deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS approved,
+        COALESCE(SUM(CASE WHEN k.approval_status = 'rejected' THEN 1 ELSE 0 END), 0) AS rejected,
+        COALESCE(SUM(CASE WHEN u.deleted_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS ownerDeactivated,
+        COALESCE(SUM(CASE WHEN k.status = 'active' AND u.deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS activeCount,
+        COALESCE(SUM(CASE WHEN k.status = 'inactive' OR u.deleted_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS inactiveCount,
+        COALESCE(SUM(CASE WHEN k.type = 'putra' THEN 1 ELSE 0 END), 0) AS putraCount,
+        COALESCE(SUM(CASE WHEN k.type = 'putri' THEN 1 ELSE 0 END), 0) AS putriCount,
+        COALESCE(SUM(CASE WHEN k.type = 'campur' THEN 1 ELSE 0 END), 0) AS campurCount
+       FROM kos k
+       JOIN users u ON k.owner_id = u.id`
+    );
+
+    return {
+      total: Number(row.total || 0),
+      pending: Number(row.pending || 0),
+      approved: Number(row.approved || 0),
+      rejected: Number(row.rejected || 0),
+      ownerDeactivated: Number(row.ownerDeactivated || 0),
+      activeCount: Number(row.activeCount || 0),
+      inactiveCount: Number(row.inactiveCount || 0),
+      putraCount: Number(row.putraCount || 0),
+      putriCount: Number(row.putriCount || 0),
+      campurCount: Number(row.campurCount || 0),
+    };
   },
 };
 

@@ -41,11 +41,13 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState(() =>
-    searchParams.get('error') === 'google-callback'
-      ? 'Login Google gagal diproses oleh server. Periksa log backend untuk detailnya.'
-      : searchParams.get('error')
-        ? 'Login Google gagal. Coba lagi atau gunakan email.'
-        : ''
+    searchParams.get('error') === 'account-disabled'
+      ? 'Akun Anda telah dinonaktifkan oleh admin.'
+      : searchParams.get('error') === 'google-callback'
+        ? 'Login Google gagal diproses oleh server. Periksa log backend untuk detailnya.'
+        : searchParams.get('error')
+          ? 'Login Google gagal. Coba lagi atau gunakan email.'
+          : ''
   );
 
   const handleChange = (e) => {
