@@ -3,9 +3,13 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "start": "serve -s dist -n --no-port-switching -l tcp://0.0.0.0:${PORT:-4173}",
     "lint": "oxlint",
     "preview": "vite preview"
   },
@@ -22,6 +26,7 @@
     "react-leaflet": "^5.0.0",
     "react-router-dom": "^7.18.4",
     "recharts": "^3.10.1",
+    "serve": "^14.2.8",
     "socket.io-client": "^4.8.4",
     "tailwindcss": "^4.3.3"
   },

@@ -1,8 +1,7 @@
 -- JeJakos Seed Data
 -- Design §2, Task T-05
 -- Password default semua user: admin123 (hash bcrypt)
-
-USE jejakos;
+-- Note: Target database is selected by database/seed.js (DB_NAME env var).
 
 -- 1. FASILITAS
 INSERT INTO facilities (id, name) VALUES
@@ -49,6 +48,8 @@ INSERT INTO kos (id, owner_id, name, address, location, district, type, descript
 (7, 4, 'Kos Putra Batanghari Residence', 'Jl. Slamet Riyadi, Lr. Beringin No. 8, Kel. Sungai Putri', ST_GeomFromText('POINT(-1.6060 103.5945)', 4326), 'Danau Teluk', 'putra', 'Kos putra modern dekat kampus UNBARI dan kawasan Telanaipura. Fasilitas WiFi kencang, parkir motor dan dapur bersama.', TRUE, 'active'),
 (8, 4, 'Kos Eksklusif Raden Mattaher', 'Jl. Raden Mattaher No. 22, Kel. Pasar Jambi', ST_GeomFromText('POINT(-1.5920 103.6180)', 4326), 'Pasar Jambi', 'campur', 'Kos eksklusif di pusat kota Jambi, dekat pusat bisnis WTC Batanghari dan perkantoran. Fasilitas lengkap AC, water heater, dan parkir mobil.', TRUE, 'active')
 ON DUPLICATE KEY UPDATE name=VALUES(name), address=VALUES(address), location=VALUES(location), description=VALUES(description);
+
+UPDATE kos SET approval_status = 'approved' WHERE is_approved = 1 AND approval_status = 'pending';
 
 -- 4. ROOMS (Kamar-kamar di setiap kos)
 INSERT INTO rooms (id, kos_id, room_number, price, pay_period, description, is_available) VALUES

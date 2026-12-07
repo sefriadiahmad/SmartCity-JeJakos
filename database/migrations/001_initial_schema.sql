@@ -1,12 +1,7 @@
 -- JeJakos Initial Schema Migration
 -- Design §2: all 13 tables
--- Run: mysql -u root jejakos < database/migrations/001_initial_schema.sql
-
-CREATE DATABASE IF NOT EXISTS jejakos
-  CHARACTER SET utf8mb4
-  COLLATE utf8mb4_unicode_ci;
-
-USE jejakos;
+-- Note: Target database is selected by database/migrate.js (DB_NAME env var)
+-- or via CLI: mysql -u root <db_name> < database/migrations/001_initial_schema.sql
 
 -- ============================================================
 -- 1. USERS
