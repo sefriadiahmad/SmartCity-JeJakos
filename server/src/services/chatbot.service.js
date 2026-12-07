@@ -1,6 +1,38 @@
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const crypto = require('crypto');
 const KosModel = require('../models/kos.model');
+const ChatbotModel = require('../models/chatbot.model');
+
+const DEFAULT_QUICK_PROMPTS = [
+  'Kos dekat UNJA Mendalo',
+  'Kos putri ada WiFi & AC',
+  'Kos dekat UIN STS',
+  'Kos murah budget 600rb',
+];
+
+const GUEST_GREETING =
+  'Halo! Saya Asisten Virtual JeJakos.\nAnda bisa langsung menanyakan rekomendasi kos di Provinsi Jambi tanpa perlu masuk akun. Mau cari kos putra, putri, atau campur? Di area kampus mana dan berapa perkiraan anggaran Anda?';
+
+const BOOKING_STATUS_LABELS = {
+  pending: 'menunggu konfirmasi pemilik',
+  accepted: 'diterima (menunggu pembayaran)',
+  active: 'aktif ditempati',
+  completed: 'selesai',
+  rejected: 'ditolak',
+  cancelled: 'dibatalkan',
+};
+
+const PRIORITY_FACILITIES = [
+  'WiFi',
+  'AC',
+  'Kamar Mandi Dalam',
+  'CCTV 24 Jam',
+  'Parkir Motor',
+  'Parkir Mobil',
+  'Listrik Termasuk',
+  'Mesin Cuci',
+  'Dapur Bersama',
+];
 
 // ============================================================
 // 1. DICTIONARIES & LANDMARK MAPPING (Jambi)
@@ -147,9 +179,16 @@ function parseRuleBasedCriteria(message, history = []) {
   let intent = 'search';
   const isGreetingOnly = /^(halo|hai|pagi|siang|sore|malam|assalamualaikum|tes|test|permisi)\b/i.test(currentMsgLower.trim()) && currentMsgLower.trim().split(/\s+/).length <= 4;
   const isGeneralQuestion = /(apa itu jejakos|cara pesan|cara sewa|bantuan|fitur)/i.test(currentMsgLower);
+  const hasSearchVerb = /(cari|rekomendasi|alternatif|mirip|selain|dekat|budget|murah|putra|putri|campur|wifi|ac|kamar mandi)/i.test(currentMsgLower);
+  const isAccountStatusQuestion =
+    /(status booking|status pemesanan|booking saya|pesanan saya|tagihan saya|invoice saya|jatuh tempo|kos yang sedang saya|kos saya sekarang|hunian saya)/i.test(
+      currentMsgLower
+    ) && !hasSearchVerb;
 
   if (isGreetingOnly) {
     intent = 'greeting';
+  } else if (isAccountStatusQuestion) {
+    intent = 'account_info';
   } else if (isGeneralQuestion) {
     intent = 'faq';
   }
@@ -232,6 +271,431 @@ function hashParams(params) {
   return crypto.createHash('md5').update(jsonStr).digest('hex');
 }
 
+function getDisplayName(fullName) {
+  if (!fullName || typeof fullName !== 'string') return 'Sahabat JeJakos';
+  const words = fullName.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return 'Sahabat JeJakos';
+  if (/^(pak|bapak|ibu|bu|mas|mbak|kak|bang|dr\.?|h\.?|hj\.?)$/i.test(words[0]) && words[1]) {
+    return `${words[0]} ${words[1]}`;
+  }
+  return words[0];
+}
+
+function matchLandmarkFromText(text) {
+  if (!text) return null;
+  const lower = String(text).toLowerCase();
+  for (const lm of JAMBI_LANDMARKS) {
+    for (const alias of lm.aliases) {
+      const regex = new RegExp(`\\b${alias.replace(/\s+/g, '\\s+')}\\b`, 'i');
+      if (regex.test(lower)) {
+        return lm;
+      }
+    }
+  }
+  return null;
+}
+
+function formatBudgetShort(amount) {
+  if (!amount || amount <= 0) return null;
+  if (amount >= 1000000) {
+    const jt = Number((amount / 1000000).toFixed(1));
+    return `${jt}jt`;
+  }
+  return `${Math.round(amount / 1000)}rb`;
+}
+
+function capitalizeWord(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
+}
+
+function normalizeBoldPairsInLine(line) {
+  if (!line || !line.includes('**')) return line;
+
+  let result = '';
+  let i = 0;
+  while (i < line.length) {
+    const openIdx = line.indexOf('**', i);
+    if (openIdx === -1) {
+      result += line.slice(i);
+      break;
+    }
+    if (line[openIdx + 2] === '*') {
+      result += line.slice(i, openIdx + 3);
+      i = openIdx + 3;
+      continue;
+    }
+    const closeIdx = line.indexOf('**', openIdx + 2);
+    if (closeIdx === -1) {
+      result += line.slice(i);
+      break;
+    }
+
+    result += line.slice(i, openIdx);
+    const inner = line.slice(openIdx + 2, closeIdx);
+    const leadingWs = inner.match(/^[ \t]+/)?.[0] || '';
+    const trailingWs = inner.match(/[ \t]+$/)?.[0] || '';
+    const trimmedInner = inner.trim();
+
+    if (!trimmedInner) {
+      result += ' ';
+    } else {
+      const prevChar = result[result.length - 1];
+      const nextChar = line[closeIdx + 2];
+      const before = leadingWs && prevChar && !/\s/.test(prevChar) ? ' ' : '';
+      const after = trailingWs && nextChar && !/[\s,.;:!?)]/.test(nextChar) ? ' ' : '';
+      result += `${before}**${trimmedInner}**${after}`;
+    }
+
+    i = closeIdx + 2;
+  }
+
+  return result;
+}
+
+/**
+ * Normalize punctuation, list markers, parentheses, and Markdown emphasis in chatbot replies
+ */
+function sanitizeFormattedResponse(text) {
+  if (!text || typeof text !== 'string') return '';
+
+  let cleaned = text.replace(/\r\n?/g, '\n');
+
+  // Remove KOS_IDS tags including any accidental wrapping bullets, bold, backticks, or parentheses
+  cleaned = cleaned
+    .replace(
+      /^[ \t]*(?:[-*•]\s*)?(?:\*{1,3}|_{1,3}|`|\[|\()?\s*KOS_IDS:\s*\[[0-9,\s]*\]\s*(?:\*{1,3}|_{1,3}|`|\]|\))?[ \t]*\.?$/gim,
+      ''
+    )
+    .replace(/(?:\(\s*)?(?:\*{1,2}|`)?\s*KOS_IDS:\s*\[[0-9,\s]*\]\s*(?:\*{1,2}|`)?(?:\s*\))?/gi, '');
+
+  // Fix accidental doubled list markers (e.g. "• 1. ..." or "• - ...")
+  cleaned = cleaned
+    .replace(/^([ \t]*)[•\-*+][ \t]+(\d+[.)][ \t]+)/gm, '$1$2')
+    .replace(/^([ \t]*)[•][ \t]+[-*+][ \t]+/gm, '$1- ')
+    .replace(/^([ \t]*)[-•*+][ \t]+[•][ \t]+/gm, '$1- ');
+
+  // Ensure a single space after numbered/bullet markers when glued to bold or text
+  cleaned = cleaned
+    .replace(/^([ \t]*\d+[.)])(\*\*|[A-Za-z])/gm, '$1 $2')
+    .replace(/^([ \t]*-)(\*\*)/gm, '$1 $2')
+    .replace(/^([ \t]*[•])(\*\*|[A-Za-z])/gm, '$1 $2');
+
+  // Normalize parentheses spacing & remove empty parentheses left behind by stripped tags
+  cleaned = cleaned
+    .replace(/\([ \t]+/g, '(')
+    .replace(/[ \t]+\)/g, ')')
+    .replace(/[ \t]*\(\s*\)/g, '');
+
+  // Normalize price-per-period slash spacing (Rp 550.000 / bulan -> Rp 550.000/bulan)
+  cleaned = cleaned.replace(/(Rp\.?\s*[\d.,]+)[ \t]*\/[ \t]*(bulan|tahun|bln|thn)\b/gi, '$1/$2');
+
+  // Normalize bold pairs and stray punctuation spacing per line while preserving list indentation
+  cleaned = cleaned
+    .split('\n')
+    .map((line) => {
+      const trimmedEnd = line.replace(/[ \t]+$/g, '');
+      const leadingMatch = trimmedEnd.match(/^([ \t]*)(.*)$/);
+      const indent = leadingMatch ? leadingMatch[1] : '';
+      let body = leadingMatch ? leadingMatch[2] : trimmedEnd;
+
+      body = normalizeBoldPairsInLine(body)
+        .replace(/([A-Za-z0-9)\]*_])[ \t]+([,.;!?])/g, '$1$2')
+        .replace(/([A-Za-z0-9)\]*_])[ \t]+:(?!\/\/)/g, '$1:');
+
+      return `${indent}${body}`;
+    })
+    .join('\n');
+
+  // Remove orphaned trailing bullet/dash lines & collapse excessive blank lines
+  cleaned = cleaned
+    .replace(/\n[ \t]*[-*•][ \t]*$/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return cleaned;
+}
+
+function inferUserPreferences(rawData) {
+  const bookings = rawData?.bookings || [];
+  const reviews = rawData?.reviews || [];
+  const recentLogs = rawData?.recent_logs || [];
+  const bookedFacilities = rawData?.booked_facilities || [];
+
+  const activeBooking = bookings.find((b) => b.status === 'active') || null;
+  const currentBooking =
+    activeBooking ||
+    bookings.find((b) => ['accepted', 'pending'].includes(b.status)) ||
+    null;
+
+  // 1. Infer kos type (bookings -> high-rated reviews -> past chat logs)
+  let inferredType = null;
+  const meaningfulBookings = bookings.filter((b) =>
+    ['active', 'accepted', 'completed', 'pending'].includes(b.status)
+  );
+  if (meaningfulBookings.length > 0) {
+    inferredType = meaningfulBookings[0].kos_type || null;
+  }
+  if (!inferredType) {
+    const likedReview = reviews.find((rv) => rv.rating >= 4 && rv.kos_type);
+    if (likedReview) inferredType = likedReview.kos_type;
+  }
+
+  const chatTypeCounts = {};
+  const chatFacCounts = {};
+  let latestChatLandmark = null;
+  let latestChatBudget = null;
+  const previouslyShownKosIds = [];
+
+  for (const log of recentLogs) {
+    const parsed = parseRuleBasedCriteria(log.user_message || '', []);
+    if (parsed.type) {
+      chatTypeCounts[parsed.type] = (chatTypeCounts[parsed.type] || 0) + 1;
+    }
+    if (!latestChatLandmark && parsed.landmark) {
+      latestChatLandmark = parsed.landmark;
+    }
+    if (!latestChatBudget && parsed.max_price) {
+      latestChatBudget = parsed.max_price;
+    }
+    for (const fac of parsed.facilities || []) {
+      chatFacCounts[fac] = (chatFacCounts[fac] || 0) + 1;
+    }
+    for (const kosId of log.kos_ids_shown || []) {
+      if (!previouslyShownKosIds.includes(kosId)) {
+        previouslyShownKosIds.push(kosId);
+      }
+    }
+  }
+
+  if (!inferredType && Object.keys(chatTypeCounts).length > 0) {
+    inferredType = Object.entries(chatTypeCounts).sort((a, b) => b[1] - a[1])[0][0];
+  }
+
+  // 2. Infer preferred area / landmark (recent chat -> bookings -> reviews)
+  let preferredLandmark = latestChatLandmark;
+  let preferredDistrict = latestChatLandmark?.district || null;
+
+  if (!preferredLandmark && meaningfulBookings.length > 0) {
+    const b = meaningfulBookings[0];
+    preferredLandmark = matchLandmarkFromText(`${b.kos_name || ''} ${b.address || ''} ${b.district || ''}`);
+    preferredDistrict = preferredLandmark?.district || b.district || null;
+  }
+  if (!preferredLandmark && reviews.length > 0) {
+    const rv = reviews[0];
+    preferredLandmark = matchLandmarkFromText(`${rv.kos_name || ''} ${rv.district || ''}`);
+    preferredDistrict = preferredLandmark?.district || rv.district || null;
+  }
+
+  const preferredArea = preferredLandmark?.name || preferredDistrict || null;
+
+  // 3. Infer typical monthly budget (recent chat -> monthly booking price)
+  let typicalBudget = latestChatBudget;
+  if (!typicalBudget && meaningfulBookings.length > 0) {
+    const monthlyBooking = meaningfulBookings.find((b) => b.pay_period === 'bulanan' && b.price > 0);
+    if (monthlyBooking) {
+      typicalBudget = Math.round(monthlyBooking.price);
+    } else if (meaningfulBookings[0].price > 0) {
+      typicalBudget = Math.round(meaningfulBookings[0].price / 12);
+    }
+  }
+
+  // 4. Infer preferred facilities (chat frequency first, then priority facilities from booked kos)
+  const sortedChatFacs = Object.entries(chatFacCounts)
+    .sort((a, b) => b[1] - a[1])
+    .map(([name]) => name);
+
+  const preferredFacilities = [...sortedChatFacs];
+  for (const fac of bookedFacilities) {
+    if (PRIORITY_FACILITIES.includes(fac) && !preferredFacilities.includes(fac)) {
+      preferredFacilities.push(fac);
+    }
+  }
+
+  const bookedKosIds = [...new Set(meaningfulBookings.map((b) => b.kos_id).filter(Boolean))];
+
+  return {
+    activeBooking,
+    currentBooking,
+    inferred: {
+      type: inferredType,
+      preferred_area: preferredArea,
+      preferred_district: preferredDistrict,
+      preferred_landmark: preferredLandmark,
+      typical_budget: typicalBudget,
+      preferred_facilities: preferredFacilities.slice(0, 3),
+      booked_kos_ids: bookedKosIds,
+      previously_shown_kos_ids: previouslyShownKosIds.slice(0, 10),
+    },
+  };
+}
+
+function buildPersonalizedGreeting(ctx) {
+  const name = ctx.display_name;
+  const prefs = ctx.inferred_preferences || {};
+
+  if (ctx.role === 'pemilik') {
+    const ownedCount = ctx.owned_kos?.length || 0;
+    const firstArea = ctx.owned_kos?.[0]?.district || 'Jambi';
+    if (ownedCount > 0) {
+      return `Halo, ${name}! Sebagai pemilik ${ownedCount} properti kos di JeJakos, saya siap membantu Anda menelusuri daftar kos aktif serta membandingkan tarif dan fasilitas di sekitar ${firstArea}.`;
+    }
+    return `Halo, ${name}! Saya Asisten Personal JeJakos. Saya siap membantu Anda menelusuri listing kos aktif, perbandingan tarif, dan fasilitas hunian di Provinsi Jambi.`;
+  }
+
+  if (ctx.role === 'admin') {
+    return `Halo, ${name}! Saya Asisten Personal JeJakos. Saya siap membantu menelusuri listing kos aktif di database JeJakos.`;
+  }
+
+  if (ctx.active_booking) {
+    const areaLabel = prefs.preferred_area || ctx.active_booking.district || 'Jambi';
+    return `Halo, ${name}! Saya lihat Anda sedang menempati ${ctx.active_booking.kos_name}. Butuh rekomendasi alternatif kos di sekitar ${areaLabel}, atau ingin mencari hunian dengan kriteria tertentu?`;
+  }
+
+  if (ctx.current_booking) {
+    const statusText = BOOKING_STATUS_LABELS[ctx.current_booking.status] || ctx.current_booking.status;
+    return `Halo, ${name}! Pemesanan Anda di ${ctx.current_booking.kos_name} saat ini berstatus ${statusText}. Sambil menunggu, saya bisa bantu mencarikan opsi kos lain yang sesuai kebutuhan Anda di Jambi.`;
+  }
+
+  const prefParts = [];
+  if (prefs.type) prefParts.push(`kos ${prefs.type}`);
+  if (prefs.preferred_area) prefParts.push(`sekitar ${prefs.preferred_area}`);
+  if (prefs.typical_budget) prefParts.push(`budget sekitar Rp ${Number(prefs.typical_budget).toLocaleString('id-ID')}`);
+
+  if (prefParts.length > 0) {
+    return `Halo, ${name}! Senang bertemu lagi. Berdasarkan aktivitas Anda sebelumnya (${prefParts.join(', ')}), saya siap mencarikan rekomendasi kos yang pas di Jambi. Ada kriteria baru yang ingin dicari?`;
+  }
+
+  return `Halo, ${name}! Saya Asisten Personal JeJakos.\nCeritakan kos yang Anda cari di Provinsi Jambi (tipe, area kampus, budget, atau fasilitas) agar saya bisa mengingat preferensi Anda dan menyimpan riwayat percakapan ini.`;
+}
+
+function buildPersonalizedQuickPrompts(ctx) {
+  const prompts = [];
+  const addPrompt = (text) => {
+    if (text && !prompts.includes(text) && prompts.length < 4) {
+      prompts.push(text);
+    }
+  };
+
+  const prefs = ctx.inferred_preferences || {};
+
+  if (ctx.role === 'pemilik') {
+    const firstArea = ctx.owned_kos?.[0]?.district;
+    if (firstArea) {
+      addPrompt(`Bandingkan kos aktif di sekitar ${firstArea}`);
+    }
+    addPrompt('Kos dengan rating tertinggi di Jambi');
+    addPrompt('Kos dekat UNJA Mendalo');
+    addPrompt('Kos fasilitas WiFi & AC');
+    return prompts;
+  }
+
+  if (ctx.role === 'pencari') {
+    const hasPrefSignal = Boolean(
+      prefs.type || prefs.preferred_area || prefs.typical_budget || ctx.current_booking
+    );
+
+    if (hasPrefSignal) {
+      addPrompt('Rekomendasi kos yang cocok untuk saya');
+    }
+
+    if (ctx.current_booking) {
+      const areaLabel = prefs.preferred_area || ctx.current_booking.district;
+      if (areaLabel) {
+        addPrompt(`Alternatif kos lain dekat ${areaLabel}`);
+      } else {
+        addPrompt('Alternatif kos lain selain kos saya');
+      }
+    } else if (prefs.type && prefs.preferred_area) {
+      addPrompt(`Kos ${prefs.type} dekat ${prefs.preferred_area}`);
+    } else if (prefs.preferred_area) {
+      addPrompt(`Kos nyaman dekat ${prefs.preferred_area}`);
+    }
+
+    if (prefs.typical_budget) {
+      const budgetShort = formatBudgetShort(prefs.typical_budget);
+      const typePart = prefs.type ? ` ${prefs.type}` : '';
+      addPrompt(`Kos${typePart} budget ${budgetShort} ada WiFi`);
+    }
+
+    if (prefs.preferred_facilities?.length > 0) {
+      const facText = prefs.preferred_facilities.slice(0, 2).join(' & ');
+      const typePart = prefs.type ? ` ${prefs.type}` : '';
+      addPrompt(`Kos${typePart} dengan ${facText}`);
+    }
+  }
+
+  for (const fallbackPrompt of DEFAULT_QUICK_PROMPTS) {
+    addPrompt(fallbackPrompt);
+  }
+
+  return prompts;
+}
+
+function formatUserContextForPrompt(userContext, personalizationApplied = []) {
+  if (!userContext?.is_authenticated) return '';
+
+  const lines = [
+    `Nama panggilan: ${userContext.display_name}`,
+    `Peran akun: ${userContext.role}`,
+  ];
+
+  if (userContext.active_booking) {
+    const b = userContext.active_booking;
+    lines.push(
+      `Hunian aktif saat ini: ${b.kos_name} (tipe ${b.kos_type}, area ${b.district || 'Jambi'}, kamar ${b.room_number || '-'}, tarif Rp ${Number(b.price).toLocaleString('id-ID')}/${b.pay_period === 'tahunan' ? 'tahun' : 'bulan'})`
+    );
+  } else if (userContext.current_booking) {
+    const b = userContext.current_booking;
+    const statusLabel = BOOKING_STATUS_LABELS[b.status] || b.status;
+    lines.push(
+      `Pemesanan terbaru: ${b.kos_name} (tipe ${b.kos_type}, status: ${statusLabel}, tarif Rp ${Number(b.price).toLocaleString('id-ID')}/${b.pay_period === 'tahunan' ? 'tahun' : 'bulan'})`
+    );
+  }
+
+  if (userContext.unpaid_invoices?.unpaid_count > 0) {
+    const inv = userContext.unpaid_invoices;
+    const overdueNote = inv.overdue_count > 0 ? ` (${inv.overdue_count} melewati jatuh tempo)` : '';
+    lines.push(
+      `Info tagihan aktif: ${inv.unpaid_count} tagihan belum lunas${overdueNote}, total Rp ${Number(inv.total_unpaid_amount).toLocaleString('id-ID')}`
+    );
+  }
+
+  if (userContext.role === 'pemilik' && userContext.owned_kos?.length > 0) {
+    const ownedSummary = userContext.owned_kos
+      .map((k) => `${k.name} (${k.type}, ${k.district || 'Jambi'}, ${k.available_rooms}/${k.total_rooms} kamar tersedia)`)
+      .join('; ');
+    lines.push(`Properti yang dikelola pemilik: ${ownedSummary}`);
+  }
+
+  const prefs = userContext.inferred_preferences || {};
+  const prefBits = [];
+  if (prefs.type) prefBits.push(`tipe ${prefs.type}`);
+  if (prefs.preferred_area) prefBits.push(`area ${prefs.preferred_area}`);
+  if (prefs.typical_budget) {
+    prefBits.push(`kisaran budget Rp ${Number(prefs.typical_budget).toLocaleString('id-ID')}/bulan`);
+  }
+  if (prefs.preferred_facilities?.length > 0) {
+    prefBits.push(`fasilitas favorit: ${prefs.preferred_facilities.join(', ')}`);
+  }
+  if (prefBits.length > 0) {
+    lines.push(`Preferensi terdeteksi dari aktivitas akun: ${prefBits.join(' | ')}`);
+  }
+
+  if (personalizationApplied.length > 0) {
+    const labelMap = {
+      type: 'tipe kos',
+      location: 'area/lokasi favorit',
+      budget: 'kisaran anggaran',
+      facilities: 'fasilitas favorit',
+    };
+    const appliedLabels = personalizationApplied.map((k) => labelMap[k] || k).join(', ');
+    lines.push(`Filter personalisasi yang otomatis diterapkan pada pencarian ini: ${appliedLabels}`);
+  }
+
+  return `[KONTEKS PENGGUNA TERAUTENTIKASI — PERSONALISASI]:\n${lines.join('\n')}`;
+}
+
 // ============================================================
 // 3. CHATBOT SERVICE CORE
 // ============================================================
@@ -239,6 +703,168 @@ function hashParams(params) {
 const ChatbotService = {
   JAMBI_LANDMARKS,
   FACILITY_SYNONYMS,
+  DEFAULT_QUICK_PROMPTS,
+  GUEST_GREETING,
+  sanitizeFormattedResponse,
+
+  /**
+   * Build guest UI context payload for GET /api/chatbot/context
+   */
+  buildGuestContext({ used = 0, limit = 5 } = {}) {
+    return {
+      is_authenticated: false,
+      personalized: false,
+      user: null,
+      greeting: GUEST_GREETING,
+      quick_prompts: [...DEFAULT_QUICK_PROMPTS],
+      daily_usage: {
+        used,
+        limit,
+        remaining: Math.max(0, limit - used),
+      },
+      preferences_summary: null,
+    };
+  },
+
+  /**
+   * Build privacy-safe personalization context for a logged-in user
+   */
+  async buildUserContext(userId) {
+    if (!userId) return null;
+    const rawData = await ChatbotModel.getUserPersonalizationData(userId);
+    if (!rawData || !rawData.user) return null;
+
+    const displayName = getDisplayName(rawData.user.name);
+    const { activeBooking, currentBooking, inferred } = inferUserPreferences(rawData);
+
+    const ctx = {
+      is_authenticated: true,
+      user_id: rawData.user.id,
+      name: rawData.user.name,
+      display_name: displayName,
+      role: rawData.user.role,
+      active_booking: activeBooking,
+      current_booking: currentBooking,
+      recent_bookings: rawData.bookings.slice(0, 3),
+      unpaid_invoices: rawData.unpaid_invoices,
+      reviews: rawData.reviews.slice(0, 3),
+      owned_kos: rawData.owned_kos || [],
+      inferred_preferences: inferred,
+      has_history: rawData.recent_logs.length > 0 || rawData.bookings.length > 0,
+    };
+
+    ctx.greeting = buildPersonalizedGreeting(ctx);
+    ctx.quick_prompts = buildPersonalizedQuickPrompts(ctx);
+    ctx.preferences_summary = {
+      type: inferred.type,
+      area: inferred.preferred_area,
+      typical_budget: inferred.typical_budget,
+      facilities: inferred.preferred_facilities,
+      active_kos_name: activeBooking?.kos_name || currentBooking?.kos_name || null,
+      active_booking_status: activeBooking?.status || currentBooking?.status || null,
+      unpaid_invoices_count: rawData.unpaid_invoices?.unpaid_count || 0,
+    };
+
+    return ctx;
+  },
+
+  /**
+   * Enrich parsed search criteria with logged-in user's inferred preferences
+   * Explicit user criteria always take precedence over inferred defaults.
+   */
+  applyPersonalizationToCriteria(criteria, userContext, message = '') {
+    if (!userContext?.is_authenticated || !userContext.inferred_preferences) {
+      return {
+        effectiveCriteria: criteria,
+        personalizationApplied: [],
+        wantsAlternative: false,
+      };
+    }
+
+    const msgLower = String(message || '').toLowerCase();
+    const isPersonalizedRequest =
+      /(untuk saya|buat saya|sesuai profil|sesuai preferensi|cocok untuk|cocok buat|rekomendasi lagi|rekomendasi lain|alternatif|mirip kos saya|seperti biasa|sesuai kebutuhan saya)/i.test(
+        msgLower
+      );
+    const wantsAlternative =
+      /(kos lain|alternatif|selain|pindah kos|ganti kos)/i.test(msgLower);
+    const isOpenSearch =
+      criteria.intent === 'search' &&
+      !criteria.type &&
+      !criteria.landmark &&
+      !criteria.max_price &&
+      (!criteria.facilities || criteria.facilities.length === 0);
+
+    const effectiveCriteria = {
+      ...criteria,
+      facilities: [...(criteria.facilities || [])],
+      missing_preferences: [...(criteria.missing_preferences || [])],
+    };
+
+    // Treat explicit personalized requests phrased as clarification as search
+    if (isPersonalizedRequest && effectiveCriteria.intent === 'clarification') {
+      effectiveCriteria.intent = 'search';
+    }
+
+    if (effectiveCriteria.intent !== 'search') {
+      return {
+        effectiveCriteria,
+        personalizationApplied: [],
+        wantsAlternative,
+      };
+    }
+
+    const prefs = userContext.inferred_preferences;
+    const personalizationApplied = [];
+
+    // Softly apply inferred kos type (putra/putri) when user did not explicitly specify one
+    if (!effectiveCriteria.type && prefs.type && ['putra', 'putri'].includes(prefs.type)) {
+      effectiveCriteria.type = prefs.type;
+      personalizationApplied.push('type');
+    }
+
+    // Apply location, budget, and facilities only for open-ended or explicitly personalized queries
+    if (isPersonalizedRequest || isOpenSearch) {
+      if (!effectiveCriteria.landmark && prefs.preferred_landmark) {
+        effectiveCriteria.location = prefs.preferred_landmark.name;
+        effectiveCriteria.landmark = prefs.preferred_landmark;
+        effectiveCriteria.district = prefs.preferred_landmark.district;
+        effectiveCriteria.lat = prefs.preferred_landmark.lat;
+        effectiveCriteria.lng = prefs.preferred_landmark.lng;
+        effectiveCriteria.radius = prefs.preferred_landmark.radius;
+        personalizationApplied.push('location');
+      } else if (!effectiveCriteria.district && prefs.preferred_district) {
+        effectiveCriteria.district = prefs.preferred_district;
+        effectiveCriteria.location = prefs.preferred_area;
+        personalizationApplied.push('location');
+      }
+
+      if (!effectiveCriteria.max_price && prefs.typical_budget) {
+        // Give 15% headroom around historical budget so personalized results stay flexible
+        effectiveCriteria.max_price = Math.round(prefs.typical_budget * 1.15);
+        personalizationApplied.push('budget');
+      }
+
+      if (effectiveCriteria.facilities.length === 0 && prefs.preferred_facilities?.length > 0) {
+        effectiveCriteria.facilities = prefs.preferred_facilities.slice(0, 2);
+        personalizationApplied.push('facilities');
+      }
+    }
+
+    // Recompute missing preferences based on effective criteria
+    const recomputedMissing = [];
+    if (!effectiveCriteria.type) recomputedMissing.push('type');
+    if (!effectiveCriteria.landmark && !effectiveCriteria.district) recomputedMissing.push('location');
+    if (!effectiveCriteria.max_price) recomputedMissing.push('budget');
+    if (effectiveCriteria.facilities.length === 0) recomputedMissing.push('facilities');
+    effectiveCriteria.missing_preferences = recomputedMissing;
+
+    return {
+      effectiveCriteria,
+      personalizationApplied,
+      wantsAlternative,
+    };
+  },
 
   /**
    * Reset in-memory caches (useful for testing)
@@ -291,7 +917,7 @@ UNJA Mendalo, UIN STS Jambi, UNBARI / Telanaipura, Pasar Jambi / WTC, Danau Telu
 
 Format JSON yang wajib dihasilkan:
 {
-  "intent": "search" | "greeting" | "faq" | "clarification",
+  "intent": "search" | "greeting" | "faq" | "account_info" | "clarification",
   "location": string | null,
   "type": "putra" | "putri" | "campur" | null,
   "max_price": number | null,
@@ -319,7 +945,12 @@ Pesan pengguna saat ini:
 
         // Merge LLM result with baseline (prefer LLM if valid, fallback to baseline)
         const merged = { ...baseline };
-        if (parsed.intent) merged.intent = parsed.intent;
+        if (parsed.intent) {
+          // Keep explicit rule-based account_info when LLM returns generic faq/clarification
+          if (!(baseline.intent === 'account_info' && ['faq', 'clarification'].includes(parsed.intent))) {
+            merged.intent = parsed.intent;
+          }
+        }
         if (parsed.type && ['putra', 'putri', 'campur'].includes(parsed.type.toLowerCase())) {
           merged.type = parsed.type.toLowerCase();
         }
@@ -405,13 +1036,24 @@ Pesan pengguna saat ini:
   /**
    * Search kos from criteria with progressive fallback relaxation (Design §5.2)
    * Progressive steps:
-   * 1. Query exact criteria
-   * 2. If 0: Relax facilities (remove facility requirement)
-   * 3. If 0: Expand radius / remove geo constraint
-   * 4. If 0: Increase budget by 20%
-   * 5. If 0: Fallback to top-rated / active kos
+   * 0. Query exact criteria (with personalized filters if applied)
+   * 0b. If 0 and personalization was applied: retry using user's explicit criteria first
+   * 1. If 0: Relax facilities (remove facility requirement)
+   * 2. If 0: Expand radius / remove geo constraint
+   * 3. If 0: Increase budget by 20%
+   * 4. If 0: Fallback to top-rated / active kos
    */
-  async searchKosWithFallback(criteria) {
+  async searchKosWithFallback(criteria, { explicitCriteria = null, personalizationApplied = [], userContext = null, wantsAlternative = false } = {}) {
+    const rankCandidates = (list) => {
+      if (!Array.isArray(list) || list.length <= 1) return list || [];
+      const bookedIds = new Set(userContext?.inferred_preferences?.booked_kos_ids || []);
+      if (bookedIds.size === 0 || !wantsAlternative) return list;
+
+      const fresh = list.filter((k) => !bookedIds.has(Number(k.id)));
+      const alreadyBooked = list.filter((k) => bookedIds.has(Number(k.id)));
+      return [...fresh, ...alreadyBooked];
+    };
+
     const facilityIds = await this.resolveFacilityIds(criteria.facilities);
 
     const baseParams = {
@@ -431,13 +1073,47 @@ Pesan pengguna saat ini:
     let candidateKos = await this.queryWithCache(baseParams);
     if (candidateKos.length > 0) {
       return {
-        candidates: candidateKos,
+        candidates: rankCandidates(candidateKos),
         fallbackApplied: false,
         fallbackReason: null,
+        effectivePersonalization: personalizationApplied,
       };
     }
 
-    let fallbackReason = null;
+    // Step 0b: If personalized defaults produced 0 results, fall back to user's explicit criteria first
+    if (personalizationApplied.length > 0 && explicitCriteria) {
+      const explicitFacIds = await this.resolveFacilityIds(explicitCriteria.facilities);
+      const explicitParams = {
+        type: explicitCriteria.type || null,
+        district: explicitCriteria.district || null,
+        min_price: explicitCriteria.min_price || null,
+        max_price: explicitCriteria.max_price || null,
+        pay_period: explicitCriteria.pay_period || null,
+        lat: explicitCriteria.lat || null,
+        lng: explicitCriteria.lng || null,
+        radius: explicitCriteria.radius || null,
+        facility_ids: explicitFacIds,
+        limit: 10,
+      };
+      const hasExplicitConstraint = Boolean(
+        explicitParams.type ||
+        explicitParams.district ||
+        explicitParams.max_price ||
+        explicitParams.lat ||
+        explicitFacIds.length > 0
+      );
+      if (hasExplicitConstraint) {
+        candidateKos = await this.queryWithCache(explicitParams);
+        if (candidateKos.length > 0) {
+          return {
+            candidates: rankCandidates(candidateKos),
+            fallbackApplied: false,
+            fallbackReason: null,
+            effectivePersonalization: [],
+          };
+        }
+      }
+    }
 
     // Step 1: Relax facilities
     if (facilityIds.length > 0) {
@@ -445,9 +1121,10 @@ Pesan pengguna saat ini:
       candidateKos = await this.queryWithCache(relaxedParams);
       if (candidateKos.length > 0) {
         return {
-          candidates: candidateKos,
+          candidates: rankCandidates(candidateKos),
           fallbackApplied: true,
           fallbackReason: 'Fasilitas dilonggarkan karena belum ada kos yang memenuhi seluruh fasilitas yang diminta',
+          effectivePersonalization: personalizationApplied.filter((p) => p !== 'facilities'),
         };
       }
     }
@@ -463,9 +1140,10 @@ Pesan pengguna saat ini:
       candidateKos = await this.queryWithCache(expandedGeoParams);
       if (candidateKos.length > 0) {
         return {
-          candidates: candidateKos,
+          candidates: rankCandidates(candidateKos),
           fallbackApplied: true,
           fallbackReason: `Radius pencarian diperluas hingga ${Math.round(expandedRadius / 1000)} km dari lokasi yang dituju`,
+          effectivePersonalization: personalizationApplied.filter((p) => p !== 'facilities'),
         };
       }
 
@@ -481,9 +1159,10 @@ Pesan pengguna saat ini:
       candidateKos = await this.queryWithCache(noGeoParams);
       if (candidateKos.length > 0) {
         return {
-          candidates: candidateKos,
+          candidates: rankCandidates(candidateKos),
           fallbackApplied: true,
           fallbackReason: 'Lokasi diperluas ke wilayah Jambi lainnya yang sesuai kriteria tipe & budget',
+          effectivePersonalization: personalizationApplied.filter((p) => !['facilities', 'location'].includes(p)),
         };
       }
     }
@@ -500,9 +1179,10 @@ Pesan pengguna saat ini:
       candidateKos = await this.queryWithCache(budgetParams);
       if (candidateKos.length > 0) {
         return {
-          candidates: candidateKos,
+          candidates: rankCandidates(candidateKos),
           fallbackApplied: true,
           fallbackReason: `Budget dinaikkan 20% (hingga Rp ${increasedBudget.toLocaleString('id-ID')}) untuk menampilkan opsi terdekat`,
+          effectivePersonalization: personalizationApplied.filter((p) => p === 'type'),
         };
       }
     }
@@ -516,9 +1196,10 @@ Pesan pengguna saat ini:
     candidateKos = await this.queryWithCache(topRatedParams);
     if (candidateKos.length > 0) {
       return {
-        candidates: candidateKos,
+        candidates: rankCandidates(candidateKos),
         fallbackApplied: true,
         fallbackReason: 'Menampilkan pilihan kos terbaik yang saat ini tersedia di JeJakos',
+        effectivePersonalization: personalizationApplied.filter((p) => p === 'type'),
       };
     }
 
@@ -526,13 +1207,23 @@ Pesan pengguna saat ini:
       candidates: [],
       fallbackApplied: false,
       fallbackReason: null,
+      effectivePersonalization: [],
     };
   },
 
   /**
    * Build structured prompt for LLM (RAG with strict anti-hallucination guardrail)
    */
-  buildPrompt({ message, history = [], candidateKos = [], criteria = {}, fallbackApplied = false, fallbackReason = null }) {
+  buildPrompt({
+    message,
+    history = [],
+    candidateKos = [],
+    criteria = {},
+    fallbackApplied = false,
+    fallbackReason = null,
+    userContext = null,
+    personalizationApplied = [],
+  }) {
     const formattedKos = candidateKos.map((k) => {
       const facNames = (k.facilities || []).map((f) => (typeof f === 'string' ? f : f.name)).join(', ') || 'Standar';
       const distanceInfo = k.distance_meters ? `\n- Jarak: sekitar ${Math.round(k.distance_meters)} meter dari titik acuan` : '';
@@ -561,6 +1252,8 @@ ${formattedKos}`;
 (Tidak ada data kos yang cocok di database)`;
     }
 
+    const userContextBlock = formatUserContextForPrompt(userContext, personalizationApplied);
+
     let fallbackNote = '';
     if (fallbackApplied && fallbackReason) {
       fallbackNote = `\nCATATAN FILTER: ${fallbackReason}. Jelaskan kepada pengguna bahwa kriteria disesuaikan/dilonggarkan agar tetap mendapat rekomendasi hunian yang mendekati kebutuhan mereka.`;
@@ -570,6 +1263,15 @@ ${formattedKos}`;
       ? `\nPREFERENSI YANG BELUM LENGKAP: ${criteria.missing_preferences.join(', ')}. Tanyakan preferensi ini secara sopan untuk mempersempit pencarian berikutnya (F-20).`
       : '';
 
+    const personalizationInstruction = userContext?.is_authenticated
+      ? `\nATURAN PERSONALISASI PENGGUNA TERAUTENTIKASI:
+- Sapa pengguna secara natural menggunakan nama panggilannya (${userContext.display_name}).
+- Gunakan [KONTEKS PENGGUNA TERAUTENTIKASI — PERSONALISASI] untuk membuat jawaban dan alasan rekomendasi lebih relevan (misalnya selaras dengan tipe kos, area, budget, atau hunian aktif/sebelumnya).
+- Jika pengguna menanyakan status booking atau tagihannya, jawab ringkas hanya dari konteks yang tersedia dan arahkan ke halaman Pemesanan (/bookings) atau Tagihan (/invoices).
+- JANGAN pernah mengarang informasi akun atau menyebut data pribadi sensitif.
+- Kos yang disebut di [KONTEKS PENGGUNA] hanya referensi konteks; JANGAN masukkan ID-nya ke KOS_IDS kecuali kos tersebut juga ada di [DATA KOS RESMI JEJAKOS DARI DATABASE].`
+      : '';
+
     const systemInstruction = `Kamu adalah Asisten Virtual JeJakos (Jejak Kos Jambi).
 Tugas utamamu adalah membantu pencari kos menemukan hunian sewa di Provinsi Jambi secara ramah, informatif, dan ringkas.
 
@@ -577,18 +1279,32 @@ ATURAN KETAT RAG & ANTI-HALUSINASI (F-21):
 1. Rekomendasikan HANYA kos yang ada pada [DATA KOS RESMI JEJAKOS DARI DATABASE] di atas.
 2. JANGAN PERNAH mengarang nama kos, alamat, harga, atau fasilitas kos fiktif yang tidak tercantum dalam daftar.
 3. Jika tidak ada kos yang cocok di daftar, nyatakan secara jujur dan tanyakan kriteria penyesuaian (misal lokasi lain atau budget berbeda).
-4. Untuk setiap kos yang kamu rekomendasikan, sebutkan nama kos, tipe, harga per bulan, fasilitas unggulan, dan sertakan tautan /kos/[ID].
-5. Di baris paling akhir respons, WAJIB tuliskan satu baris format array ID kos yang kamu sebutkan persis seperti ini:
+4. Untuk setiap kos yang kamu rekomendasikan, sebutkan nama kos, tipe, harga per bulan, fasilitas unggulan, dan sertakan tautan [Lihat Detail](/kos/[ID]).
+5. Di baris paling akhir respons, WAJIB tuliskan satu baris polos (tanpa tanda kurung, tanpa bullet, tanpa bold) format array ID kos yang kamu sebutkan persis seperti ini:
    KOS_IDS: [id1, id2]
    Contoh: KOS_IDS: [1, 2]
    Jika tidak ada kos yang direkomendasikan, tulis: KOS_IDS: []
-${fallbackNote}${missingSection}`;
+
+ATURAN FORMAT PENULISAN MARKDOWN:
+- Gunakan penomoran (1., 2., dst.) untuk daftar kos yang direkomendasikan, dan sub-poin berindentasi ("   - **Label:** isi") untuk detail seperti Tipe, Harga, Lokasi, Fasilitas, dan Tautan.
+- Jangan mencampur tanda list (misalnya jangan menulis "• -" atau "- 1.").
+- Gunakan **tebal** untuk nama kos atau label penting dan *miring* seperlunya; pastikan semua tanda kurung (...), **...**, dan *...* berpasangan rapi tanpa spasi berlebih di dalam tanda kurung.
+- Tulis tarif rapat tanpa spasi di sekitar garis miring (contoh: Rp 550.000/bulan) dan tautan dalam format Markdown [Lihat Detail](/kos/[ID]), [Pemesanan Saya](/bookings), atau [Tagihan Saya](/invoices).
+${personalizationInstruction}${fallbackNote}${missingSection}`;
+
+    const promptSections = [contextSection];
+    if (userContextBlock) {
+      promptSections.push(userContextBlock);
+    }
+    promptSections.push(`Riwayat percakapan:\n${historyText || '(Awal percakapan)'}`);
+    promptSections.push(`Pencari: ${message}`);
 
     return {
       systemInstruction,
       contextSection,
+      userContextBlock,
       historyText,
-      fullUserPrompt: `${contextSection}\n\nRiwayat percakapan:\n${historyText || '(Awal percakapan)'}\n\nPencari: ${message}`,
+      fullUserPrompt: promptSections.join('\n\n'),
     };
   },
 
@@ -663,9 +1379,10 @@ ${fallbackNote}${missingSection}`;
         .map((s) => parseInt(s.trim(), 10))
         .filter((n) => !isNaN(n));
       mentionedIds.push(...rawIds);
-      // Remove the tag from user-facing text
-      cleanText = cleanText.replace(/KOS_IDS:\s*\[[0-9,\s]*\]/gi, '').trim();
     }
+
+    // Remove KOS_IDS tags & normalize punctuation/markdown formatting cleanly
+    cleanText = sanitizeFormattedResponse(cleanText);
 
     // 2. Extract IDs from markdown links /kos/:id if present
     const linkMatches = cleanText.matchAll(/\/kos\/(\d+)/gi);
@@ -731,10 +1448,63 @@ ${fallbackNote}${missingSection}`;
   /**
    * Deterministic Indonesian response builder when LLM is unavailable or offline
    */
-  buildFallbackResponse({ message, criteria, candidateKos, fallbackApplied, fallbackReason }) {
+  buildFallbackResponse({
+    message,
+    criteria,
+    candidateKos,
+    fallbackApplied,
+    fallbackReason,
+    userContext = null,
+    personalizationApplied = [],
+  }) {
+    const greetPrefix = userContext?.is_authenticated ? `Halo ${userContext.display_name}, ` : '';
+
     if (criteria.intent === 'greeting') {
       return {
-        message: 'Halo! Saya asisten pintar JeJakos. Saya siap membantu Anda menemukan kos yang nyaman dan sesuai kebutuhan di Provinsi Jambi. Mau cari kos putra, putri, atau campur? Di area mana dan berapa kisaran budget Anda?',
+        message: userContext?.is_authenticated
+          ? userContext.greeting
+          : GUEST_GREETING,
+        kos: [],
+        kos_ids: [],
+      };
+    }
+
+    if (criteria.intent === 'account_info') {
+      if (!userContext?.is_authenticated) {
+        return {
+          message:
+            'Untuk melihat status pemesanan atau tagihan Anda, silakan masuk ke akun JeJakos terlebih dahulu. Sementara itu, Anda tetap dapat menanyakan rekomendasi kos di Jambi langsung di sini.',
+          kos: [],
+          kos_ids: [],
+        };
+      }
+
+      const infoLines = [`Halo ${userContext.display_name}, berikut ringkasan singkat aktivitas akun Anda di JeJakos:`];
+      if (userContext.active_booking) {
+        const b = userContext.active_booking;
+        infoLines.push(
+          `- Hunian aktif: **${b.kos_name}** (Kamar ${b.room_number || '-'}, Rp ${Number(b.price).toLocaleString('id-ID')}/${b.pay_period === 'tahunan' ? 'tahun' : 'bulan'}).`
+        );
+      } else if (userContext.current_booking) {
+        const b = userContext.current_booking;
+        const statusText = BOOKING_STATUS_LABELS[b.status] || b.status;
+        infoLines.push(`- Pemesanan terbaru: **${b.kos_name}** (status: ${statusText}).`);
+      } else {
+        infoLines.push('- Saat ini belum ada pemesanan kos yang aktif pada akun Anda.');
+      }
+
+      if (userContext.unpaid_invoices?.unpaid_count > 0) {
+        const inv = userContext.unpaid_invoices;
+        infoLines.push(
+          `- Tagihan belum lunas: ${inv.unpaid_count} tagihan (total Rp ${Number(inv.total_unpaid_amount).toLocaleString('id-ID')}). Anda dapat mengecek detailnya di menu Tagihan Saya.`
+        );
+      } else {
+        infoLines.push('- Tidak ada tagihan tertunggak saat ini.');
+      }
+
+      infoLines.push('\nJika Anda sedang mencari rekomendasi atau alternatif kos di Jambi, silakan sebutkan area atau kisaran budget yang diinginkan.');
+      return {
+        message: infoLines.join('\n'),
         kos: [],
         kos_ids: [],
       };
@@ -742,16 +1512,16 @@ ${fallbackNote}${missingSection}`;
 
     if (criteria.intent === 'faq') {
       return {
-        message: 'JeJakos adalah platform digitalisasi rekam jejak dan pemasaran hunian sewa di Provinsi Jambi. Anda dapat mencari kos berdasarkan lokasi kampus/daerah, fasilitas, dan anggaran, serta melakukan pemesanan langsung secara aman.',
+        message: `${greetPrefix}JeJakos adalah platform digitalisasi rekam jejak dan pemasaran hunian sewa di Provinsi Jambi. Anda dapat mencari kos berdasarkan lokasi kampus/daerah, fasilitas, dan anggaran, serta melakukan pemesanan langsung secara aman.`,
         kos: [],
         kos_ids: [],
       };
     }
 
     if (candidateKos.length === 0) {
-      let msg = 'Maaf, belum ditemukan kos yang sesuai dengan kriteria yang Anda cari saat ini di database JeJakos.';
+      let msg = `${greetPrefix}maaf, belum ditemukan kos yang sesuai dengan kriteria yang Anda cari saat ini di database JeJakos.`;
       if (criteria.location) {
-        msg += ` Anda bisa mencoba mencari di sekitar area lain atau menyesuaikan budget/fasilitas.`;
+        msg += ' Anda bisa mencoba mencari di sekitar area lain atau menyesuaikan budget/fasilitas.';
       }
       return {
         message: msg,
@@ -760,14 +1530,30 @@ ${fallbackNote}${missingSection}`;
       };
     }
 
-    let header = 'Berikut rekomendasi kos di JeJakos yang sesuai dengan pencarian Anda:';
+    let header = userContext?.is_authenticated
+      ? `Halo ${userContext.display_name}, berikut rekomendasi kos di JeJakos yang disesuaikan untuk Anda:`
+      : 'Berikut rekomendasi kos di JeJakos yang sesuai dengan pencarian Anda:';
+
+    if (personalizationApplied.length > 0) {
+      const notes = [];
+      if (personalizationApplied.includes('type') && criteria.type) notes.push(`tipe ${criteria.type}`);
+      if (personalizationApplied.includes('location') && criteria.location) notes.push(`area ${criteria.location}`);
+      if (personalizationApplied.includes('budget') && criteria.max_price) {
+        notes.push(`kisaran budget hingga Rp ${Number(criteria.max_price).toLocaleString('id-ID')}`);
+      }
+      if (notes.length > 0) {
+        header = `Halo ${userContext.display_name}, berdasarkan preferensi akun Anda (${notes.join(', ')}), berikut rekomendasi kos di JeJakos:`;
+      }
+    }
+
     if (fallbackApplied && fallbackReason) {
-      header = `Catatan: ${fallbackReason}.\nBerikut rekomendasi hunian terdekat yang tersedia di JeJakos:`;
+      header = `Catatan: ${fallbackReason}.\n${userContext?.is_authenticated ? `Halo ${userContext.display_name}, berikut` : 'Berikut'} rekomendasi hunian terdekat yang tersedia di JeJakos:`;
     }
 
     const itemsText = candidateKos.slice(0, 3).map((k, idx) => {
       const facs = (k.facilities || []).map((f) => (typeof f === 'string' ? f : f.name)).slice(0, 4).join(', ');
-      return `${idx + 1}. **${k.name}** (${k.type})\n   - Harga: mulai Rp ${Number(k.min_price).toLocaleString('id-ID')}/bulan\n   - Lokasi: ${k.address}, ${k.district || 'Jambi'}\n   - Fasilitas: ${facs || 'Standar'}\n   - Lihat detail: /kos/${k.id}`;
+      const typeLabel = capitalizeWord(k.type || 'kos');
+      return `${idx + 1}. **${k.name}** (${typeLabel})\n   - **Harga:** mulai Rp ${Number(k.min_price).toLocaleString('id-ID')}/bulan\n   - **Lokasi:** ${k.address}, ${k.district || 'Jambi'}\n   - **Fasilitas:** ${facs || 'Standar'}\n   - **Tautan:** [Lihat Detail](/kos/${k.id})`;
     }).join('\n\n');
 
     let footer = '\n\nSilakan klik tautan kos di atas untuk melihat foto dan detail kamar lengkap.';
@@ -790,12 +1576,13 @@ ${fallbackNote}${missingSection}`;
    *
    * Flow:
    * 1. Extract intent & criteria (Gemini structured output or rule-based)
+   * 1b. Apply logged-in user personalization when authenticated (explicit criteria always win)
    * 2. Query DB with caching (5 min TTL) & progressive fallback relaxation
-   * 3. Build RAG prompt with anti-hallucination rules & multi-turn memory
+   * 3. Build RAG prompt with anti-hallucination rules, multi-turn memory & user personalization
    * 4. Call Gemini LLM (with timeout & model fallback)
    * 5. Parse response & enforce anti-hallucination post-check (F-21, F-22)
    */
-  async sendMessage({ message, history = [], options = {} }) {
+  async sendMessage({ message, history = [], userContext = null, options = {} }) {
     if (!message || typeof message !== 'string' || message.trim().length === 0) {
       throw new Error('Pesan tidak boleh kosong');
     }
@@ -804,15 +1591,50 @@ ${fallbackNote}${missingSection}`;
     const cleanHistory = Array.isArray(history) ? history.slice(-5) : [];
 
     // Step 1: Parse Intent & Criteria
-    const criteria = await this.parseIntent(trimmedMsg, cleanHistory);
+    const explicitCriteria = await this.parseIntent(trimmedMsg, cleanHistory);
 
-    // Greetings and FAQs do not need a DB search or recommendation cards.
-    if (['greeting', 'faq'].includes(criteria.intent) && !criteria.landmark && !criteria.max_price && !criteria.type) {
+    // Step 1b: Apply logged-in personalization softly (without overriding explicit input)
+    const {
+      effectiveCriteria,
+      personalizationApplied,
+      wantsAlternative,
+    } = this.applyPersonalizationToCriteria(explicitCriteria, userContext, trimmedMsg);
+
+    // Greetings, FAQs, and personal account status questions do not need a kos search or cards.
+    if (
+      ['greeting', 'faq', 'account_info'].includes(effectiveCriteria.intent) &&
+      !effectiveCriteria.landmark &&
+      !effectiveCriteria.max_price &&
+      !effectiveCriteria.type
+    ) {
+      // Guest asking personal account status gets immediate deterministic guidance
+      if (effectiveCriteria.intent === 'account_info' && !userContext?.is_authenticated) {
+        const guestAccountReply = this.buildFallbackResponse({
+          message: trimmedMsg,
+          criteria: effectiveCriteria,
+          candidateKos: [],
+          fallbackApplied: false,
+          fallbackReason: null,
+          userContext: null,
+          personalizationApplied: [],
+        });
+        return {
+          ...guestAccountReply,
+          criteria: effectiveCriteria,
+          personalized: false,
+          personalization_applied: [],
+          fallback_applied: false,
+          fallback_reason: null,
+        };
+      }
+
       const promptObj = this.buildPrompt({
         message: trimmedMsg,
         history: cleanHistory,
         candidateKos: [],
-        criteria,
+        criteria: effectiveCriteria,
+        userContext,
+        personalizationApplied: [],
       });
 
       const llmRaw = await this.callLLM(promptObj);
@@ -820,7 +1642,9 @@ ${fallbackNote}${missingSection}`;
         const parsed = this.parseResponse(llmRaw, []);
         return {
           ...parsed,
-          criteria,
+          criteria: effectiveCriteria,
+          personalized: Boolean(userContext?.is_authenticated),
+          personalization_applied: [],
           fallback_applied: false,
           fallback_reason: null,
         };
@@ -828,30 +1652,50 @@ ${fallbackNote}${missingSection}`;
 
       const fallback = this.buildFallbackResponse({
         message: trimmedMsg,
-        criteria,
+        criteria: effectiveCriteria,
         candidateKos: [],
         fallbackApplied: false,
         fallbackReason: null,
+        userContext,
+        personalizationApplied: [],
       });
       return {
         ...fallback,
-        criteria,
+        criteria: effectiveCriteria,
+        personalized: Boolean(userContext?.is_authenticated),
+        personalization_applied: [],
         fallback_applied: false,
         fallback_reason: null,
       };
     }
 
     // Step 2: Query DB with progressive fallback relaxation
-    const { candidates, fallbackApplied, fallbackReason } = await this.searchKosWithFallback(criteria);
+    const {
+      candidates,
+      fallbackApplied,
+      fallbackReason,
+      effectivePersonalization,
+    } = await this.searchKosWithFallback(effectiveCriteria, {
+      explicitCriteria,
+      personalizationApplied,
+      userContext,
+      wantsAlternative,
+    });
 
-    // Step 3: Build Prompt (RAG)
+    const finalPersonalizationApplied = Array.isArray(effectivePersonalization)
+      ? effectivePersonalization
+      : personalizationApplied;
+
+    // Step 3: Build Prompt (RAG + optional authenticated personalization)
     const promptObj = this.buildPrompt({
       message: trimmedMsg,
       history: cleanHistory,
       candidateKos: candidates,
-      criteria,
+      criteria: effectiveCriteria,
       fallbackApplied,
       fallbackReason,
+      userContext,
+      personalizationApplied: finalPersonalizationApplied,
     });
 
     // Step 4: Call LLM
@@ -864,10 +1708,12 @@ ${fallbackNote}${missingSection}`;
     } else {
       finalResult = this.buildFallbackResponse({
         message: trimmedMsg,
-        criteria,
+        criteria: effectiveCriteria,
         candidateKos: candidates,
         fallbackApplied,
         fallbackReason,
+        userContext,
+        personalizationApplied: finalPersonalizationApplied,
       });
     }
 
@@ -875,7 +1721,9 @@ ${fallbackNote}${missingSection}`;
       message: finalResult.message,
       kos: finalResult.kos,
       kos_ids: finalResult.kos_ids,
-      criteria,
+      criteria: effectiveCriteria,
+      personalized: Boolean(userContext?.is_authenticated),
+      personalization_applied: finalPersonalizationApplied,
       fallback_applied: fallbackApplied,
       fallback_reason: fallbackReason,
     };

@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useId } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   FiClock,
   FiCheckCircle,
@@ -19,6 +20,8 @@ import {
 import api from '../../../services/api';
 import { formatCurrency } from '../../../utils/formatCurrency';
 import { getPhotoUrl } from '../../../utils/imageUrl';
+import { JK_MOTION } from '../../../lib/gsap';
+import AnimatedModal from '../../../components/common/AnimatedModal';
 
 const TABS = [
   { id: 'pending', label: 'Menunggu Konfirmasi' },
@@ -32,47 +35,78 @@ const TABS = [
 const STATUS_CONFIG = {
   pending: {
     label: 'Menunggu Konfirmasi',
-    badgeClass: 'bg-amber-100 text-amber-800 border-amber-200',
+    badgeClass: 'border-[var(--jk-warn-fill)]/35 bg-[var(--jk-warn-bg)] text-[var(--jk-warn-text)]',
     icon: FiClock,
   },
   accepted: {
     label: 'Diterima',
-    badgeClass: 'bg-blue-100 text-blue-800 border-blue-200',
+    badgeClass: 'border-[var(--jk-info-fill)]/35 bg-[var(--jk-info-bg)] text-[var(--jk-info-text)]',
     icon: FiCheckCircle,
   },
   active: {
     label: 'Penghuni Aktif',
-    badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+    badgeClass: 'border-[var(--jk-success-text)]/25 bg-[var(--jk-success-bg)] text-[var(--jk-success-text)]',
     icon: FiHome,
   },
   completed: {
     label: 'Selesai',
-    badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+    badgeClass: 'border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] text-[var(--jk-sage-700)]',
     icon: FiFlag,
   },
   rejected: {
     label: 'Ditolak',
-    badgeClass: 'bg-rose-100 text-rose-800 border-rose-200',
+    badgeClass: 'border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] text-[var(--jk-danger-text)]',
     icon: FiXCircle,
   },
   cancelled: {
     label: 'Dibatalkan',
-    badgeClass: 'bg-slate-100 text-slate-600 border-slate-200',
+    badgeClass: 'border-[var(--jk-cream-300)] bg-[var(--jk-cream-200)] text-[var(--jk-muted)]',
     icon: FiSlash,
   },
 };
 
+function TenantAvatar({ src, name }) {
+  const [failedSrc, setFailedSrc] = useState(null);
+  const showImage = Boolean(src) && failedSrc !== src;
+
+  if (!showImage) {
+    return (
+      <div
+        aria-hidden="true"
+        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] text-sm font-bold text-[var(--jk-sage-700)]"
+      >
+        {(name || 'P')[0].toUpperCase()}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={name || 'Calon penghuni'}
+      width={44}
+      height={44}
+      referrerPolicy="no-referrer"
+      onError={() => setFailedSrc(src)}
+      className="h-11 w-11 shrink-0 rounded-full border border-[var(--jk-sage-border)] object-cover"
+    />
+  );
+}
+
 export default function PesananMasukTab({ onStatsUpdated }) {
   const navigate = useNavigate();
+  const shouldReduceMotion = useReducedMotion();
+  const searchInputId = useId();
+
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [activeTab, setActiveTab] = useState('pending');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Reject modal state
   const [rejectingBooking, setRejectingBooking] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [completingBooking, setCompletingBooking] = useState(null);
   const [processingId, setProcessingId] = useState(null);
   const [actionFeedback, setActionFeedback] = useState(null);
 
@@ -83,9 +117,7 @@ export default function PesananMasukTab({ onStatsUpdated }) {
       const res = await api.get('/bookings', { params: { limit: 100 } });
       const data = res.data?.bookings || [];
       setBookings(data);
-      if (onStatsUpdated) {
-        onStatsUpdated(data);
-      }
+      if (onStatsUpdated) onStatsUpdated(data);
     } catch (err) {
       setError(err.response?.data?.error || 'Gagal memuat pesanan masuk');
     } finally {
@@ -104,9 +136,7 @@ export default function PesananMasukTab({ onStatsUpdated }) {
           if (onStatsUpdated) onStatsUpdated(data);
         }
       } catch (err) {
-        if (active) {
-          setError(err.response?.data?.error || 'Gagal memuat pesanan masuk');
-        }
+        if (active) setError(err.response?.data?.error || 'Gagal memuat pesanan masuk');
       } finally {
         if (active) setLoading(false);
       }
@@ -117,7 +147,6 @@ export default function PesananMasukTab({ onStatsUpdated }) {
     };
   }, [onStatsUpdated]);
 
-  // Tab counts
   const tabCounts = useMemo(() => {
     const counts = {
       all: bookings.length,
@@ -137,21 +166,14 @@ export default function PesananMasukTab({ onStatsUpdated }) {
     return counts;
   }, [bookings]);
 
-  // Filtered bookings
   const filteredBookings = useMemo(() => {
     let list = bookings;
-
-    if (activeTab === 'pending') {
-      list = list.filter((b) => b.status === 'pending');
-    } else if (activeTab === 'accepted') {
-      list = list.filter((b) => b.status === 'accepted');
-    } else if (activeTab === 'active') {
-      list = list.filter((b) => b.status === 'active');
-    } else if (activeTab === 'rejected_cancelled') {
+    if (activeTab === 'pending') list = list.filter((b) => b.status === 'pending');
+    else if (activeTab === 'accepted') list = list.filter((b) => b.status === 'accepted');
+    else if (activeTab === 'active') list = list.filter((b) => b.status === 'active');
+    else if (activeTab === 'rejected_cancelled')
       list = list.filter((b) => b.status === 'rejected' || b.status === 'cancelled');
-    } else if (activeTab === 'completed') {
-      list = list.filter((b) => b.status === 'completed');
-    }
+    else if (activeTab === 'completed') list = list.filter((b) => b.status === 'completed');
 
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
@@ -163,11 +185,9 @@ export default function PesananMasukTab({ onStatsUpdated }) {
           b.room?.room_number?.toLowerCase().includes(q)
       );
     }
-
     return list;
   }, [bookings, activeTab, searchQuery]);
 
-  // Accept booking (F-28)
   const handleAcceptBooking = async (booking) => {
     setProcessingId(booking.id);
     setActionFeedback(null);
@@ -177,14 +197,12 @@ export default function PesananMasukTab({ onStatsUpdated }) {
         notes: 'Pemesanan diterima oleh pemilik kos',
       });
       const updated = res.data?.booking;
-
       setBookings((prev) =>
         prev.map((b) => (b.id === booking.id ? updated || { ...b, status: 'accepted' } : b))
       );
-
       setActionFeedback({
         type: 'success',
-        text: `Pesanan #${booking.id} dari ${booking.tenant?.name || 'Calon Penghuni'} berhasil DITERIMA. Tagihan sewa pertama otomatis tercatat di menu Tagihan.`,
+        text: `Pesanan #${booking.id} dari ${booking.tenant?.name || 'Calon Penghuni'} berhasil diterima. Tagihan sewa pertama otomatis tercatat di menu Tagihan.`,
       });
     } catch (err) {
       setActionFeedback({
@@ -196,17 +214,14 @@ export default function PesananMasukTab({ onStatsUpdated }) {
     }
   };
 
-  // Open reject modal
   const handleOpenReject = (booking) => {
     setRejectingBooking(booking);
     setRejectReason('Kamar sudah terisi atau tidak tersedia');
   };
 
-  // Submit reject (F-28)
   const handleConfirmReject = async (e) => {
     e.preventDefault();
     if (!rejectingBooking) return;
-
     setProcessingId(rejectingBooking.id);
     setActionFeedback(null);
     try {
@@ -215,7 +230,6 @@ export default function PesananMasukTab({ onStatsUpdated }) {
         notes: rejectReason.trim() || 'Pemesanan ditolak oleh pemilik',
       });
       const updated = res.data?.booking;
-
       setBookings((prev) =>
         prev.map((b) =>
           b.id === rejectingBooking.id
@@ -223,12 +237,9 @@ export default function PesananMasukTab({ onStatsUpdated }) {
             : b
         )
       );
-
       setActionFeedback({
         type: 'info',
-        text: `Pesanan #${rejectingBooking.id} dari ${
-          rejectingBooking.tenant?.name || 'Calon Penghuni'
-        } telah DITOLAK.`,
+        text: `Pesanan #${rejectingBooking.id} dari ${rejectingBooking.tenant?.name || 'Calon Penghuni'} telah ditolak.`,
       });
       setRejectingBooking(null);
     } catch (err) {
@@ -241,7 +252,6 @@ export default function PesananMasukTab({ onStatsUpdated }) {
     }
   };
 
-  // Activate booking (F-30)
   const handleActivateBooking = async (booking) => {
     setProcessingId(booking.id);
     setActionFeedback(null);
@@ -251,14 +261,12 @@ export default function PesananMasukTab({ onStatsUpdated }) {
         notes: 'Penghuni aktif dikonfirmasi oleh pemilik',
       });
       const updated = res.data?.booking;
-
       setBookings((prev) =>
         prev.map((b) => (b.id === booking.id ? updated || { ...b, status: 'active' } : b))
       );
-
       setActionFeedback({
         type: 'success',
-        text: `Penghuni #${booking.id} (${booking.tenant?.name || 'Penyewa'}) kini berstatus AKTIF. Ketersediaan kamar telah otomatis diperbarui.`,
+        text: `Penghuni #${booking.id} (${booking.tenant?.name || 'Penyewa'}) kini berstatus aktif dan ketersediaan kamar otomatis diperbarui.`,
       });
     } catch (err) {
       setActionFeedback({
@@ -270,35 +278,26 @@ export default function PesananMasukTab({ onStatsUpdated }) {
     }
   };
 
-  // Complete rental
-  const handleCompleteBooking = async (booking) => {
-    if (
-      !window.confirm(
-        `Konfirmasi masa sewa kamar ${booking.room?.room_number || ''} untuk ${
-          booking.tenant?.name || 'penyewa'
-        } telah SELESAI? Kamar akan otomatis kembali tersedia untuk calon penghuni baru.`
-      )
-    ) {
-      return;
-    }
-
-    setProcessingId(booking.id);
+  const handleConfirmComplete = async () => {
+    if (!completingBooking) return;
+    setProcessingId(completingBooking.id);
     setActionFeedback(null);
     try {
-      const res = await api.put(`/bookings/${booking.id}/status`, {
+      const res = await api.put(`/bookings/${completingBooking.id}/status`, {
         status: 'completed',
         notes: 'Masa sewa selesai (check-out)',
       });
       const updated = res.data?.booking;
-
       setBookings((prev) =>
-        prev.map((b) => (b.id === booking.id ? updated || { ...b, status: 'completed' } : b))
+        prev.map((b) =>
+          b.id === completingBooking.id ? updated || { ...b, status: 'completed' } : b
+        )
       );
-
       setActionFeedback({
         type: 'success',
-        text: `Masa sewa #${booking.id} telah diselesaikan. Kamar kembali berstatus TERSEDIA.`,
+        text: `Masa sewa #${completingBooking.id} telah diselesaikan. Kamar otomatis kembali tersedia.`,
       });
+      setCompletingBooking(null);
     } catch (err) {
       setActionFeedback({
         type: 'error',
@@ -316,88 +315,100 @@ export default function PesananMasukTab({ onStatsUpdated }) {
         recipient_id: booking.tenant?.id,
       });
       const convId = res.data?.conversation?.id;
-      if (convId) {
-        navigate(`/conversations?id=${convId}`);
-      }
+      if (convId) navigate(`/conversations?id=${convId}`);
     } catch (err) {
-      alert(err.response?.data?.error || 'Gagal memulai percakapan');
+      setActionFeedback({
+        type: 'error',
+        text: err.response?.data?.error || 'Gagal memulai percakapan.',
+      });
     }
   };
 
   return (
     <div className="space-y-6">
       {/* Overview Stats */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-5 bg-amber-50/60 rounded-2xl border border-amber-200/80 shadow-xs">
-          <p className="text-xs font-medium text-amber-800 uppercase tracking-wider">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="rounded-[14px] border border-[var(--jk-warn-fill)]/35 bg-[var(--jk-warn-bg)] p-4">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--jk-warn-text)]">
             Menunggu Persetujuan
           </p>
-          <p className="text-2xl font-bold text-amber-900 mt-1">{tabCounts.pending}</p>
-          <p className="text-[11px] text-amber-700 mt-0.5">Perlu tindakan accept / reject</p>
+          <p className="jk-tabular mt-1 text-2xl font-extrabold text-[var(--jk-warn-text)]">
+            {tabCounts.pending}
+          </p>
+          <p className="mt-0.5 text-xs text-[var(--jk-warn-text)]/85">Perlu terima / tolak</p>
         </div>
 
-        <div className="p-5 bg-blue-50/60 rounded-2xl border border-blue-200/80 shadow-xs">
-          <p className="text-xs font-medium text-blue-800 uppercase tracking-wider">
+        <div className="rounded-[14px] border border-[var(--jk-info-fill)]/30 bg-[var(--jk-info-bg)] p-4">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--jk-info-text)]">
             Pesanan Diterima
           </p>
-          <p className="text-2xl font-bold text-blue-900 mt-1">{tabCounts.accepted}</p>
-          <p className="text-[11px] text-blue-700 mt-0.5">Menunggu pembayaran / check-in</p>
+          <p className="jk-tabular mt-1 text-2xl font-extrabold text-[var(--jk-info-text)]">
+            {tabCounts.accepted}
+          </p>
+          <p className="mt-0.5 text-xs text-[var(--jk-info-text)]/85">Menunggu bayar / masuk</p>
         </div>
 
-        <div className="p-5 bg-emerald-50/60 rounded-2xl border border-emerald-200/80 shadow-xs">
-          <p className="text-xs font-medium text-emerald-800 uppercase tracking-wider">
+        <div className="rounded-[14px] border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] p-4">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--jk-sage-700)]">
             Penghuni Aktif
           </p>
-          <p className="text-2xl font-bold text-emerald-900 mt-1">{tabCounts.active}</p>
-          <p className="text-[11px] text-emerald-700 mt-0.5">Sedang menempati kamar</p>
+          <p className="jk-tabular mt-1 text-2xl font-extrabold text-[var(--jk-sage-700)]">
+            {tabCounts.active}
+          </p>
+          <p className="mt-0.5 text-xs text-[var(--jk-sage-700)]">Sedang menempati kamar</p>
         </div>
 
-        <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-xs">
-          <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">
+        <div className="jk-card p-4">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--jk-muted)]">
             Total Riwayat
           </p>
-          <p className="text-2xl font-bold text-slate-900 mt-1">{tabCounts.all}</p>
-          <p className="text-[11px] text-slate-400 mt-0.5">Seluruh pesanan masuk</p>
+          <p className="jk-tabular mt-1 text-2xl font-extrabold text-[var(--jk-ink)]">
+            {tabCounts.all}
+          </p>
+          <p className="mt-0.5 text-xs text-[var(--jk-muted)]">Seluruh pesanan masuk</p>
         </div>
       </div>
 
-      {/* Action Feedback Banner */}
+      {/* Action Feedback */}
       {actionFeedback && (
         <div
-          className={`p-4 rounded-2xl border text-xs flex items-center justify-between gap-3 shadow-xs ${
+          role={actionFeedback.type === 'error' ? 'alert' : 'status'}
+          className={`flex items-center justify-between gap-3 rounded-[14px] border p-4 text-xs font-semibold ${
             actionFeedback.type === 'success'
-              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              ? 'border-[var(--jk-success-text)]/25 bg-[var(--jk-success-bg)] text-[var(--jk-success-text)]'
               : actionFeedback.type === 'error'
-              ? 'bg-red-50 text-red-800 border-red-200'
-              : 'bg-slate-50 text-slate-800 border-slate-200'
+                ? 'border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] text-[var(--jk-danger-text)]'
+                : 'border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] text-[var(--jk-ink)]'
           }`}
         >
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span>
-              {actionFeedback.type === 'success' ? (
-                <FiCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-              ) : actionFeedback.type === 'error' ? (
-                <FiAlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-              ) : (
-                <FiInfo className="w-4 h-4 text-slate-600 shrink-0" />
-              )}
-            </span>
-            <span className="font-semibold break-words">{actionFeedback.text}</span>
+            {actionFeedback.type === 'success' ? (
+              <FiCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : actionFeedback.type === 'error' ? (
+              <FiAlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <FiInfo className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+            <span className="break-words">{actionFeedback.text}</span>
           </div>
           <button
             type="button"
             onClick={() => setActionFeedback(null)}
-            aria-label="Tutup"
-            className="shrink-0 text-slate-400 hover:text-slate-600 font-bold p-1 cursor-pointer"
+            aria-label="Tutup pesan status"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-black/5"
           >
-            <FiX className="w-4 h-4" />
+            <FiX className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       )}
 
-      {/* Sub-tabs & Search Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200 pb-2">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+      {/* Filter Tabs + Search */}
+      <div className="flex flex-col justify-between gap-3 border-b border-[var(--jk-cream-300)] pb-3 md:flex-row md:items-center">
+        <div
+          role="tablist"
+          aria-label="Filter status pesanan masuk"
+          className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           {TABS.map((tab) => {
             const count = tabCounts[tab.id] || 0;
             const isActive = activeTab === tab.id;
@@ -405,17 +416,29 @@ export default function PesananMasukTab({ onStatsUpdated }) {
               <button
                 key={tab.id}
                 type="button"
+                role="tab"
+                aria-selected={isActive}
                 onClick={() => setActiveTab(tab.id)}
-                className={`py-2 px-3 text-xs font-bold rounded-xl transition whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                className={`relative flex min-h-10 shrink-0 items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-xs font-bold transition-colors ${
                   isActive
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'text-white'
+                    : 'text-[var(--jk-muted)] hover:bg-[var(--jk-cream-100)] hover:text-[var(--jk-ink)]'
                 }`}
               >
-                <span>{tab.label}</span>
+                {isActive && (
+                  <motion.span
+                    layoutId="pesanan-filter-tab"
+                    transition={shouldReduceMotion ? { duration: 0 } : JK_MOTION.springSnappy}
+                    className="absolute inset-0 rounded-[10px] bg-[var(--jk-sage-600)]"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-extrabold ${
-                    isActive ? 'bg-emerald-700 text-white' : 'bg-slate-200 text-slate-700'
+                  className={`jk-tabular relative z-10 rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                    isActive
+                      ? 'bg-[var(--jk-sage-700)] text-white'
+                      : 'bg-[var(--jk-cream-200)] text-[var(--jk-ink)]'
                   }`}
                 >
                   {count}
@@ -426,66 +449,73 @@ export default function PesananMasukTab({ onStatsUpdated }) {
         </div>
 
         <div className="relative w-full md:w-64">
+          <label htmlFor={searchInputId} className="sr-only">
+            Cari nama penyewa, kamar, atau nomor HP
+          </label>
+          <FiSearch
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--jk-muted)]"
+            aria-hidden="true"
+          />
           <input
+            id={searchInputId}
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Cari nama, kamar, no HP..."
-            className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium text-slate-800"
+            className="min-h-10 w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] py-1.5 pl-9 pr-3 text-xs font-medium text-[var(--jk-ink)] placeholder:text-[var(--jk-muted)]"
           />
-          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">
-            <FiSearch className="w-3.5 h-3.5" />
-          </span>
         </div>
       </div>
 
       {/* Bookings List */}
       {loading ? (
-        <div className="py-20 flex justify-center items-center">
-          <div className="animate-spin rounded-full h-8 w-8 border-3 border-emerald-600 border-t-transparent" />
+        <div role="status" aria-label="Memuat pesanan masuk" className="space-y-4">
+          <span className="sr-only">Memuat pesanan masuk...</span>
+          {[1, 2].map((n) => (
+            <div
+              key={n}
+              aria-hidden="true"
+              className="h-44 animate-pulse rounded-[16px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-200)]"
+            />
+          ))}
         </div>
       ) : error ? (
-        <div className="p-8 text-center bg-white rounded-3xl border border-red-200 shadow-xs space-y-3">
-          <p className="text-sm font-semibold text-red-600">{error}</p>
-          <button
-            type="button"
-            onClick={fetchBookings}
-            className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition cursor-pointer"
-          >
+        <div
+          role="alert"
+          className="space-y-3 rounded-[16px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] p-8 text-center"
+        >
+          <p className="text-sm font-semibold text-[var(--jk-danger-text)]">{error}</p>
+          <button type="button" onClick={fetchBookings} className="jk-btn-primary text-xs">
             Coba Lagi
           </button>
         </div>
       ) : filteredBookings.length === 0 ? (
-        <div className="py-16 text-center bg-white rounded-3xl border border-dashed border-slate-300 p-8 space-y-3">
-          <div className="w-14 h-14 mx-auto rounded-2xl bg-slate-50 text-slate-400 flex items-center justify-center border border-slate-200">
-            <FiClipboard className="w-7 h-7 text-slate-300" />
-          </div>
-          <div>
-            <h3 className="text-sm font-bold text-slate-900">
-              {searchQuery ? 'Pencarian Tidak Ditemukan' : 'Tidak Ada Pesanan di Tab Ini'}
-            </h3>
-            <p className="text-xs text-slate-500 max-w-sm mx-auto mt-0.5">
-              {searchQuery
-                ? `Tidak ada pesanan cocok dengan "${searchQuery}".`
-                : 'Belum ada pesanan masuk dengan status ini dari calon penghuni.'}
-            </p>
-          </div>
+        <div className="space-y-3 rounded-[18px] border border-dashed border-[var(--jk-cream-border)] bg-[var(--jk-cream-100)] p-10 text-center">
+          <FiClipboard className="mx-auto h-8 w-8 text-[var(--jk-sage-600)]" aria-hidden="true" />
+          <h3 className="jk-display text-lg font-semibold text-[var(--jk-ink)]">
+            {searchQuery ? 'Pencarian Tidak Ditemukan' : 'Tidak Ada Pesanan di Tab Ini'}
+          </h3>
+          <p className="mx-auto max-w-sm text-xs text-[var(--jk-muted)]">
+            {searchQuery
+              ? `Tidak ada pesanan cocok dengan "${searchQuery}".`
+              : 'Belum ada pesanan masuk dengan status ini dari calon penghuni.'}
+          </p>
         </div>
       ) : (
         <div className="space-y-4">
           {filteredBookings.map((b) => {
             const badge = STATUS_CONFIG[b.status] || {
               label: b.status,
-              badgeClass: 'bg-slate-100 text-slate-800 border-slate-200',
+              badgeClass: 'border-[var(--jk-cream-300)] bg-[var(--jk-cream-200)] text-[var(--jk-ink)]',
               icon: FiClock,
             };
             const BadgeIcon = badge.icon;
-
-            const tenantPhoto = b.tenant?.photo_url;
             const isProcessing = processingId === b.id;
 
             const waUrl = b.tenant?.phone
-              ? `https://wa.me/${b.tenant.phone.replace(/^0/, '62').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+              ? `https://wa.me/${b.tenant.phone
+                  .replace(/^0/, '62')
+                  .replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
                   `Halo ${b.tenant.name || 'Calon Penghuni'}, mengenai pemesanan kamar ${
                     b.room?.room_number || ''
                   } di ${b.kos?.name || ''} via JeJakos.`
@@ -493,16 +523,17 @@ export default function PesananMasukTab({ onStatsUpdated }) {
               : null;
 
             return (
-              <div
-                key={b.id}
-                className="p-5 bg-white rounded-3xl border border-slate-200 shadow-xs hover:border-slate-300 transition space-y-4 text-left"
-              >
-                {/* Header Row: ID, Time, Badge */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2 text-xs">
-                    <span className="font-extrabold text-slate-800">Pesanan #{b.id}</span>
-                    <span className="text-slate-300">•</span>
-                    <span className="text-slate-500">
+              <article key={b.id} className="jk-card space-y-4 p-5 text-left">
+                {/* Header */}
+                <div className="flex flex-col justify-between gap-2 border-b border-[var(--jk-cream-300)] pb-3 sm:flex-row sm:items-center">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="jk-tabular font-extrabold text-[var(--jk-ink)]">
+                      Pesanan #{b.id}
+                    </span>
+                    <span aria-hidden="true" className="text-[var(--jk-cream-border)]">
+                      /
+                    </span>
+                    <span className="text-[var(--jk-muted)]">
                       Diajukan{' '}
                       {new Date(b.created_at).toLocaleDateString('id-ID', {
                         day: 'numeric',
@@ -513,97 +544,92 @@ export default function PesananMasukTab({ onStatsUpdated }) {
                   </div>
 
                   <span
-                    className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full border self-start sm:self-auto ${badge.badgeClass}`}
+                    className={`inline-flex items-center gap-1.5 self-start rounded-full border px-3 py-1 text-xs font-bold sm:self-auto ${badge.badgeClass}`}
                   >
-                    <BadgeIcon className="w-3.5 h-3.5 shrink-0" />
+                    <BadgeIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>{badge.label}</span>
                   </span>
                 </div>
 
-                {/* Main Card Content */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-                  {/* Column 1: Calon Penghuni (Tenant) */}
-                  <div className="space-y-2">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                {/* 3-Column Body */}
+                <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-3">
+                  {/* Tenant */}
+                  <div className="space-y-2.5">
+                    <span className="block text-[11px] font-bold uppercase tracking-wider text-[var(--jk-muted)]">
                       Calon Penghuni
                     </span>
                     <div className="flex items-start gap-3">
-                      {tenantPhoto ? (
-                        <img
-                          src={getPhotoUrl(tenantPhoto)}
-                          alt={b.tenant?.name}
-                          className="w-11 h-11 rounded-full object-cover border border-emerald-500 shrink-0"
-                        />
-                      ) : (
-                        <div className="w-11 h-11 rounded-full bg-emerald-100 text-emerald-800 font-bold flex items-center justify-center text-sm border border-emerald-300 shrink-0">
-                          {(b.tenant?.name || 'U')[0].toUpperCase()}
-                        </div>
-                      )}
+                      <TenantAvatar
+                        src={b.tenant?.photo_url ? getPhotoUrl(b.tenant.photo_url) : null}
+                        name={b.tenant?.name}
+                      />
                       <div className="min-w-0 flex-1 text-xs">
-                        <p className="font-bold text-slate-900 truncate">
+                        <p className="truncate text-sm font-bold text-[var(--jk-ink)]">
                           {b.tenant?.name || 'Pencari Kos'}
                         </p>
-                        <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                        <p className="jk-tabular mt-0.5 truncate text-[var(--jk-ink-body)]">
                           {b.tenant?.phone || 'No. HP belum diisi'}
                         </p>
-                        <p className="text-[11px] text-slate-400 truncate">
-                          {b.tenant?.email}
-                        </p>
+                        <p className="truncate text-[var(--jk-muted)]">{b.tenant?.email}</p>
                       </div>
                     </div>
 
                     {b.notes && (
-                      <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-[11px] text-slate-600">
-                        <span className="font-semibold text-slate-700 block">Pesan Pemesan:</span>
-                        <p className="italic mt-0.5">&ldquo;{b.notes}&rdquo;</p>
+                      <div className="rounded-[10px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-3 text-xs text-[var(--jk-ink-body)]">
+                        <span className="block text-[11px] font-bold text-[var(--jk-ink)]">
+                          Pesan Pemesan:
+                        </span>
+                        <p className="mt-0.5 italic">&ldquo;{b.notes}&rdquo;</p>
                       </div>
                     )}
                   </div>
 
-                  {/* Column 2: Properti & Kamar */}
+                  {/* Property & Room */}
                   <div className="space-y-2 text-xs">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                      Kamar & Kos
+                    <span className="block text-[11px] font-bold uppercase tracking-wider text-[var(--jk-muted)]">
+                      Kamar &amp; Kos
                     </span>
                     <div>
-                      <p className="font-bold text-slate-900 text-sm line-clamp-1">
+                      <p className="line-clamp-1 text-sm font-bold text-[var(--jk-ink)]">
                         {b.kos?.name}
                       </p>
-                      <p className="text-[11px] text-slate-500 line-clamp-1 flex items-center gap-1">
-                        <FiMapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                      <p className="mt-0.5 flex items-center gap-1 text-[var(--jk-muted)]">
+                        <FiMapPin
+                          className="h-3.5 w-3.5 shrink-0 text-[var(--jk-wood-500)]"
+                          aria-hidden="true"
+                        />
                         <span className="truncate">{b.kos?.address}</span>
                       </p>
                     </div>
 
-                    <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-100 space-y-1">
-                      <div className="flex justify-between">
-                        <span className="text-slate-500">Unit:</span>
-                        <span className="font-bold text-emerald-800">
+                    <div className="space-y-1.5 rounded-[12px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-3">
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[var(--jk-muted)]">Unit:</span>
+                        <span className="font-bold text-[var(--jk-sage-700)]">
                           {b.room?.room_number || `Kamar #${b.room?.id}`}
                         </span>
                       </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-500">Tarif Sewa:</span>
-                        <span className="font-extrabold text-emerald-700">
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[var(--jk-muted)]">Tarif Sewa:</span>
+                        <span className="jk-tabular font-extrabold text-[var(--jk-wood-500)]">
                           {formatCurrency(b.room?.price)} / {b.room?.pay_period || 'bulan'}
                         </span>
                       </div>
-                      <div className="flex justify-between pt-1 border-t border-slate-200/50">
-                        <span className="text-slate-500">Rencana Masuk:</span>
-                        <span className="font-semibold text-slate-800">
+                      <div className="flex justify-between gap-2 border-t border-[var(--jk-cream-300)] pt-1.5">
+                        <span className="text-[var(--jk-muted)]">Rencana Masuk:</span>
+                        <span className="jk-tabular font-semibold text-[var(--jk-ink)]">
                           {b.check_in_date || '-'}
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  {/* Column 3: Actions & Contacts */}
-                  <div className="space-y-2 md:pl-2">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                  {/* Actions */}
+                  <div className="space-y-2.5 md:pl-2">
+                    <span className="block text-[11px] font-bold uppercase tracking-wider text-[var(--jk-muted)]">
                       Tindakan Pemilik
                     </span>
 
-                    {/* Pending Action Buttons: Terima atau Tolak (F-28) */}
                     {b.status === 'pending' && (
                       <div className="space-y-2">
                         <div className="flex items-center gap-2">
@@ -611,70 +637,67 @@ export default function PesananMasukTab({ onStatsUpdated }) {
                             type="button"
                             disabled={isProcessing}
                             onClick={() => handleAcceptBooking(b)}
-                            className="flex-1 py-2 px-3 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition shadow-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            className="jk-btn-primary min-h-10 flex-1 px-3 py-2 text-xs"
                           >
-                            <FiCheck className="w-3.5 h-3.5" />
+                            <FiCheck className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>{isProcessing ? 'Memproses...' : 'Terima Pesanan'}</span>
                           </button>
                           <button
                             type="button"
                             disabled={isProcessing}
                             onClick={() => handleOpenReject(b)}
-                            className="py-2 px-3 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition cursor-pointer disabled:opacity-50"
+                            className="min-h-10 rounded-[10px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] px-3 py-2 text-xs font-bold text-[var(--jk-danger-text)] transition-colors hover:opacity-90 disabled:opacity-50"
                           >
                             Tolak
                           </button>
                         </div>
-                        <p className="text-[10px] text-slate-400 leading-tight">
-                          Menerima pesanan memberi calon penghuni kesempatan untuk menyelesaikan pembayaran sewa.
+                        <p className="text-[11px] leading-snug text-[var(--jk-muted)]">
+                          Menerima pesanan akan menerbitkan tagihan pertama untuk calon penghuni.
                         </p>
                       </div>
                     )}
 
-                    {/* Accepted: Activate Tenant Button (F-30) */}
                     {b.status === 'accepted' && (
                       <div className="space-y-2">
                         <button
                           type="button"
                           disabled={isProcessing}
                           onClick={() => handleActivateBooking(b)}
-                          className="w-full py-2 px-3 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition shadow-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          className="jk-btn-primary min-h-10 w-full px-3 py-2 text-xs"
                         >
-                          <FiHome className="w-3.5 h-3.5" />
+                          <FiHome className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>{isProcessing ? 'Memproses...' : 'Catat Penghuni Aktif'}</span>
                         </button>
-                        <p className="text-[10px] text-slate-500 leading-tight">
+                        <p className="text-[11px] leading-snug text-[var(--jk-muted)]">
                           Klik setelah penghuni membayar atau check-in untuk menandai kamar terisi.
                         </p>
                       </div>
                     )}
 
-                    {/* Active: Complete Rental Button */}
                     {b.status === 'active' && (
                       <div className="space-y-2">
                         <button
                           type="button"
                           disabled={isProcessing}
-                          onClick={() => handleCompleteBooking(b)}
-                          className="w-full py-2 px-3 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          onClick={() => setCompletingBooking(b)}
+                          className="jk-btn-outline min-h-10 w-full px-3 py-2 text-xs"
                         >
-                          <FiFlag className="w-3.5 h-3.5" />
+                          <FiFlag className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>{isProcessing ? 'Memproses...' : 'Selesaikan Masa Sewa'}</span>
                         </button>
-                        <p className="text-[10px] text-slate-400 leading-tight">
-                          Penghuni selesai sewa dan kamar otomatis kembali tersedia.
+                        <p className="text-[11px] leading-snug text-[var(--jk-muted)]">
+                          Menandai sewa selesai dan otomatis mengembalikan status kamar menjadi tersedia.
                         </p>
                       </div>
                     )}
 
-                    {/* Quick Contacts */}
                     <div className="flex items-center gap-2 pt-1">
                       <button
                         type="button"
                         onClick={() => handleStartChat(b)}
-                        className="flex-1 py-1.5 px-2.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition flex items-center justify-center gap-1 cursor-pointer"
+                        className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-[10px] border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] px-3 py-1.5 text-xs font-bold text-[var(--jk-ink)] hover:bg-[var(--jk-sage-200)]"
                       >
-                        <FiMessageCircle className="w-3.5 h-3.5" />
+                        <FiMessageCircle className="h-3.5 w-3.5 text-[var(--jk-sage-700)]" aria-hidden="true" />
                         <span>Chat</span>
                       </button>
 
@@ -683,7 +706,7 @@ export default function PesananMasukTab({ onStatsUpdated }) {
                           href={waUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="flex-1 py-1.5 px-2.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition text-center shadow-xs"
+                          className="inline-flex min-h-10 flex-1 items-center justify-center rounded-[10px] bg-[var(--jk-sage-600)] px-3 py-1.5 text-xs font-bold text-white hover:bg-[var(--jk-sage-700)]"
                         >
                           WhatsApp
                         </a>
@@ -691,78 +714,107 @@ export default function PesananMasukTab({ onStatsUpdated }) {
                     </div>
                   </div>
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>
       )}
 
-      {/* Reject Reason Modal (F-28) */}
-      {rejectingBooking && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-4 bg-slate-950/70 backdrop-blur-xs">
-          <div className="my-auto max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-slate-100 bg-white p-6 space-y-4 text-left shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="font-bold text-sm text-slate-900">
-                Tolak Pemesanan #{rejectingBooking.id}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setRejectingBooking(null)}
-                aria-label="Tutup"
-                className="text-slate-400 hover:text-slate-600 font-bold p-1 cursor-pointer"
-              >
-                <FiX className="w-4 h-4" />
-              </button>
-            </div>
+      {/* Reject Reason Modal */}
+      <AnimatedModal
+        isOpen={Boolean(rejectingBooking)}
+        onClose={() => setRejectingBooking(null)}
+        title={`Tolak Pemesanan #${rejectingBooking?.id || ''}`}
+        subtitle={rejectingBooking?.tenant?.name || 'Calon Penghuni'}
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleConfirmReject} className="space-y-4">
+          <p className="text-sm leading-relaxed text-[var(--jk-ink-body)]">
+            Anda akan menolak pemesanan dari{' '}
+            <strong className="font-bold text-[var(--jk-ink)]">
+              {rejectingBooking?.tenant?.name || 'Calon Penghuni'}
+            </strong>{' '}
+            untuk kamar{' '}
+            <strong className="font-bold text-[var(--jk-ink)]">
+              {rejectingBooking?.room?.room_number || ''}
+            </strong>
+            .
+          </p>
 
-            <p className="text-xs text-slate-600">
-              Apakah Anda yakin ingin menolak pemesanan dari{' '}
-              <span className="font-bold text-slate-800">
-                {rejectingBooking.tenant?.name || 'Calon Penghuni'}
-              </span>{' '}
-              untuk kamar{' '}
-              <span className="font-bold text-slate-800">
-                {rejectingBooking.room?.room_number || ''}
-              </span>
-              ?
-            </p>
+          <div className="space-y-1.5">
+            <label htmlFor="reject_reason" className="block text-xs font-bold text-[var(--jk-ink)]">
+              Alasan penolakan (akan dikirim ke calon penghuni)
+            </label>
+            <textarea
+              id="reject_reason"
+              rows={3}
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder="Contoh: Kamar sudah terisi atau sedang dalam perbaikan..."
+              className="w-full resize-none rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3.5 py-2.5 text-sm text-[var(--jk-ink)] placeholder:text-[var(--jk-muted)]"
+              required
+            />
+          </div>
 
-            <form onSubmit={handleConfirmReject} className="space-y-3">
-              <div className="space-y-1">
-                <label htmlFor="reject_reason" className="text-xs font-bold text-slate-700 block">
-                  Alasan Penolakan (akan dikirimkan ke calon penghuni):
-                </label>
-                <textarea
-                  id="reject_reason"
-                  rows={3}
-                  value={rejectReason}
-                  onChange={(e) => setRejectReason(e.target.value)}
-                  placeholder="Contoh: Kamar sudah terisi secara offline atau sedang dalam perbaikan..."
-                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500 font-medium text-slate-800 resize-none"
-                  required
-                />
-              </div>
+          <div className="flex items-center justify-end gap-2 border-t border-[var(--jk-cream-300)] pt-4">
+            <button
+              type="button"
+              onClick={() => setRejectingBooking(null)}
+              className="jk-btn-outline text-xs sm:text-sm"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={processingId === rejectingBooking?.id}
+              className="inline-flex min-h-11 items-center rounded-[12px] bg-[var(--jk-danger-fill)] px-4 py-2 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50 sm:text-sm"
+            >
+              {processingId === rejectingBooking?.id ? 'Memproses...' : 'Konfirmasi Tolak'}
+            </button>
+          </div>
+        </form>
+      </AnimatedModal>
 
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setRejectingBooking(null)}
-                  className="py-2 px-3 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={processingId === rejectingBooking.id}
-                  className="py-2 px-4 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition shadow-xs cursor-pointer disabled:opacity-50"
-                >
-                  {processingId === rejectingBooking.id ? 'Memproses...' : 'Konfirmasi Tolak'}
-                </button>
-              </div>
-            </form>
+      {/* Complete Rental Confirmation Modal */}
+      <AnimatedModal
+        isOpen={Boolean(completingBooking)}
+        onClose={() => setCompletingBooking(null)}
+        title="Selesaikan Masa Sewa"
+        subtitle={`Pesanan #${completingBooking?.id || ''}`}
+        maxWidthClass="max-w-md"
+      >
+        <div className="space-y-4">
+          <p className="text-sm leading-relaxed text-[var(--jk-ink-body)]">
+            Konfirmasi masa sewa kamar{' '}
+            <strong className="font-bold text-[var(--jk-ink)]">
+              {completingBooking?.room?.room_number || ''}
+            </strong>{' '}
+            untuk{' '}
+            <strong className="font-bold text-[var(--jk-ink)]">
+              {completingBooking?.tenant?.name || 'penyewa'}
+            </strong>{' '}
+            telah selesai? Kamar akan otomatis kembali tersedia untuk calon penghuni baru.
+          </p>
+
+          <div className="flex items-center justify-end gap-2 border-t border-[var(--jk-cream-300)] pt-4">
+            <button
+              type="button"
+              onClick={() => setCompletingBooking(null)}
+              className="jk-btn-outline text-xs sm:text-sm"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={processingId === completingBooking?.id}
+              onClick={handleConfirmComplete}
+              className="jk-btn-primary text-xs sm:text-sm"
+            >
+              {processingId === completingBooking?.id ? 'Memproses...' : 'Ya, Selesaikan Sewa'}
+            </button>
           </div>
         </div>
-      )}
+      </AnimatedModal>
     </div>
   );
 }

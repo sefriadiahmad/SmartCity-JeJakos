@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   FiBookOpen,
   FiMapPin,
@@ -8,11 +9,21 @@ import {
   FiCamera,
   FiCheck,
   FiStar,
-  FiFileText,
-  FiGrid,
+  FiChevronLeft,
+  FiChevronRight,
   FiMessageCircle,
   FiMessageSquare,
   FiX,
+  FiWifi,
+  FiWind,
+  FiDroplet,
+  FiShield,
+  FiCoffee,
+  FiZap,
+  FiNavigation,
+  FiBox,
+  FiExternalLink,
+  FiShoppingBag,
 } from 'react-icons/fi';
 import useAuth from '../../hooks/useAuth';
 import api from '../../services/api';
@@ -20,16 +31,23 @@ import { formatCurrency } from '../../utils/formatCurrency';
 import { getPhotoUrl } from '../../utils/imageUrl';
 import KosMap from '../../components/kos/KosMap';
 import BookingModal from '../../components/booking/BookingModal';
+import AnimatedModal from '../../components/common/AnimatedModal';
 import ReviewForm from '../../components/review/ReviewForm';
 import ReviewList from '../../components/review/ReviewList';
+import { gsap, useGSAP, JK_MOTION, MM_QUERIES } from '../../lib/gsap';
 
-// Jambi Campus & City Landmarks for Distance Reference
 const JAMBI_LANDMARKS = [
-  { name: 'Universitas Jambi (UNJA Mendalo)', lat: -1.6140, lng: 103.5200, icon: FiBookOpen },
-  { name: 'UIN STS Jambi (Sungai Duren)', lat: -1.6065, lng: 103.5095, icon: FiMapPin },
-  { name: 'Universitas Batanghari (UNBARI)', lat: -1.6045, lng: 103.5930, icon: FiBookOpen },
-  { name: 'WTC Batanghari (Pusat Kota)', lat: -1.5920, lng: 103.6180, icon: FiHome },
+  { name: 'Universitas Jambi (UNJA Mendalo)', lat: -1.614, lng: 103.52, icon: FiBookOpen },
+  { name: 'UIN STS Jambi (Sungai Duren)', lat: -1.6065, lng: 103.5095, icon: FiBookOpen },
+  { name: 'Universitas Batanghari (UNBARI)', lat: -1.6045, lng: 103.593, icon: FiBookOpen },
+  { name: 'WTC Batanghari (Pusat Kota)', lat: -1.592, lng: 103.618, icon: FiShoppingBag },
 ];
+
+const TYPE_STYLES = {
+  putra: 'bg-[var(--jk-sage-600)] text-white',
+  putri: 'bg-[var(--jk-wood-500)] text-white',
+  campur: 'bg-[var(--jk-ink)] text-white',
+};
 
 function calculateDistanceKm(lat1, lon1, lat2, lon2) {
   const R = 6371;
@@ -45,59 +63,126 @@ function calculateDistanceKm(lat1, lon1, lat2, lon2) {
   return Number((R * c).toFixed(1));
 }
 
+function formatDistanceLabel(km) {
+  if (km < 0.1) return '< 100 m';
+  return `${km} km`;
+}
+
+function getFacilityIcon(name = '') {
+  const lower = name.toLowerCase();
+  if (/wifi|internet|jaringan/.test(lower)) return FiWifi;
+  if (/ac|kipas|pendingin|udara/.test(lower)) return FiWind;
+  if (/mandi|air|shower|toilet|wc|wastafel/.test(lower)) return FiDroplet;
+  if (/cctv|aman|keamanan|satpam|gerbang|kunci|akses/.test(lower)) return FiShield;
+  if (/dapur|kulkas|dispenser|kompor|makan/.test(lower)) return FiCoffee;
+  if (/listrik|token|lampu/.test(lower)) return FiZap;
+  if (/parkir|motor|mobil|garasi/.test(lower)) return FiNavigation;
+  if (/kasur|lemari|meja|kursi|laundry|jemur/.test(lower)) return FiBox;
+  return FiCheck;
+}
+
+function SafeDetailPhoto({
+  src,
+  alt,
+  width,
+  height,
+  priority = false,
+  className = '',
+  imgRef = null,
+}) {
+  const [failedSrc, setFailedSrc] = useState(null);
+  const showImage = Boolean(src) && failedSrc !== src;
+
+  if (!showImage) {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center bg-[var(--jk-sage-100)] px-4 text-center text-[var(--jk-muted)]">
+        <FiCamera className="mb-1.5 h-6 w-6 text-[var(--jk-sage-600)]" aria-hidden="true" />
+        <span className="text-xs font-semibold">Foto belum tersedia</span>
+      </div>
+    );
+  }
+
+  return (
+    <img
+      ref={imgRef}
+      src={src}
+      alt={alt}
+      width={width}
+      height={height}
+      fetchPriority={priority ? 'high' : undefined}
+      loading={priority ? 'eager' : 'lazy'}
+      onError={() => setFailedSrc(src)}
+      className={className}
+    />
+  );
+}
+
+function OwnerAvatar({ src, name }) {
+  const [failedSrc, setFailedSrc] = useState(null);
+  const showImage = Boolean(src) && failedSrc !== src;
+
+  if (!showImage) {
+    return (
+      <div
+        aria-hidden="true"
+        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--jk-sage-border)] bg-[var(--jk-cream-50)] text-sm font-bold text-[var(--jk-ink)]"
+      >
+        {(name || 'P')[0].toUpperCase()}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={name || 'Pemilik kos'}
+      width={44}
+      height={44}
+      referrerPolicy="no-referrer"
+      onError={() => setFailedSrc(src)}
+      className="h-11 w-11 shrink-0 rounded-full border border-[var(--jk-sage-border)] object-cover"
+    />
+  );
+}
+
 export default function KosDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const shouldReduceMotion = useReducedMotion();
+
   const [kos, setKos] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [activePhotoModal, setActivePhotoModal] = useState(false);
+  const [activePhotoIndex, setActivePhotoIndex] = useState(0);
+  const [selectedRoomId, setSelectedRoomId] = useState(null);
   const [bookingModalRoom, setBookingModalRoom] = useState(null);
   const [copied, setCopied] = useState(false);
   const [startingChat, setStartingChat] = useState(false);
+  const [chatError, setChatError] = useState('');
   const [reviewBookings, setReviewBookings] = useState([]);
   const [reviews, setReviews] = useState([]);
   const [ratingSummary, setRatingSummary] = useState({ avg_rating: 0, total_reviews: 0 });
 
-  const handleChatOwner = async () => {
-    if (!user) {
-      navigate('/login');
-      return;
-    }
-    if (user.id === kos?.owner_id) {
-      alert('Ini adalah kos milik Anda sendiri.');
-      return;
-    }
-
-    setStartingChat(true);
-    try {
-      const res = await api.post('/conversations', {
-        kos_id: kos.id,
-        recipient_id: kos.owner_id,
-      });
-      const convId = res.data?.conversation?.id;
-      if (convId) {
-        navigate(`/conversations?id=${convId}`);
-      }
-    } catch (err) {
-      alert(err.response?.data?.error || 'Gagal memulai percakapan');
-    } finally {
-      setStartingChat(false);
-    }
-  };
+  const galleryRef = useRef(null);
+  const heroImgRef = useRef(null);
 
   useEffect(() => {
     let active = true;
     async function loadKosDetail() {
       setLoading(true);
       setError('');
+      setSelectedRoomId(null);
       try {
         const res = await api.get(`/kos/${id}`);
         if (active) {
           setKos(res.data?.kos || null);
           setReviews(res.data?.kos?.reviews || []);
-          setRatingSummary({ avg_rating: res.data?.kos?.avg_rating || 0, total_reviews: res.data?.kos?.total_reviews || 0 });
+          setRatingSummary({
+            avg_rating: res.data?.kos?.avg_rating || 0,
+            total_reviews: res.data?.kos?.total_reviews || 0,
+          });
         }
       } catch (err) {
         if (active) {
@@ -116,19 +201,119 @@ export default function KosDetailPage() {
 
   useEffect(() => {
     if (user?.role !== 'pencari') return;
-    api.get('/bookings', { params: { status: 'active', limit: 100 } })
-      .then((res) => setReviewBookings((res.data?.bookings || []).filter((booking) => String(booking.kos?.id) === String(id))))
+    api
+      .get('/bookings', { params: { status: 'active', limit: 100 } })
+      .then((res) =>
+        setReviewBookings(
+          (res.data?.bookings || []).filter((booking) => String(booking.kos?.id) === String(id))
+        )
+      )
       .catch(() => setReviewBookings([]));
   }, [id, user]);
 
   useEffect(() => {
-    api.get(`/reviews/kos/${id}`, { params: { limit: 50 } })
+    api
+      .get(`/reviews/kos/${id}`, { params: { limit: 50 } })
       .then((res) => {
         setReviews(res.data?.reviews || []);
         setRatingSummary(res.data?.rating_summary || { avg_rating: 0, total_reviews: 0 });
       })
       .catch(() => {});
   }, [id]);
+
+  // Suppress Chatbot FAB whenever lightbox or booking modal is open (mobile route suppression is handled via CSS in ChatbotWidget)
+  useEffect(() => {
+    const shouldHide = activePhotoModal || Boolean(bookingModalRoom);
+    window.dispatchEvent(
+      new CustomEvent('jejakos-fab-visibility', { detail: { hidden: shouldHide } })
+    );
+    return () => {
+      window.dispatchEvent(
+        new CustomEvent('jejakos-fab-visibility', { detail: { hidden: false } })
+      );
+    };
+  }, [activePhotoModal, bookingModalRoom]);
+
+  // Subtle desktop-only GSAP parallax on primary gallery image
+  useGSAP(
+    () => {
+      if (loading || !kos || !galleryRef.current || !heroImgRef.current) return;
+
+      const mm = gsap.matchMedia();
+      mm.add(MM_QUERIES, (context) => {
+        const { isDesktop, reduceMotion } = context.conditions;
+        if (!isDesktop || reduceMotion) return;
+
+        gsap.fromTo(
+          heroImgRef.current,
+          { yPercent: -5 },
+          {
+            yPercent: 5,
+            ease: 'none',
+            scrollTrigger: {
+              trigger: galleryRef.current,
+              start: 'top bottom',
+              end: 'bottom top',
+              scrub: 0.6,
+            },
+          }
+        );
+      });
+
+      return () => mm.revert();
+    },
+    { scope: galleryRef, dependencies: [loading, kos?.id] }
+  );
+
+  // Lightbox keyboard arrow navigation
+  const photos = kos?.photos || [];
+  useEffect(() => {
+    if (!activePhotoModal || photos.length <= 1) return;
+    const onKey = (e) => {
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setActivePhotoIndex((i) => (i + 1) % photos.length);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setActivePhotoIndex((i) => (i - 1 + photos.length) % photos.length);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [activePhotoModal, photos.length]);
+
+  const openLightboxAt = (index = 0) => {
+    setActivePhotoIndex(index);
+    setActivePhotoModal(true);
+  };
+
+  const handleChatOwner = async () => {
+    setChatError('');
+    if (!user) {
+      navigate('/login');
+      return;
+    }
+    if (user.id === kos?.owner_id) {
+      setChatError('Ini adalah properti kos milik Anda sendiri.');
+      return;
+    }
+
+    setStartingChat(true);
+    try {
+      const res = await api.post('/conversations', {
+        kos_id: kos.id,
+        recipient_id: kos.owner_id,
+      });
+      const convId = res.data?.conversation?.id;
+      if (convId) {
+        navigate(`/conversations?id=${convId}`);
+      }
+    } catch (err) {
+      setChatError(err.response?.data?.error || 'Gagal memulai percakapan dengan pemilik.');
+    } finally {
+      setStartingChat(false);
+    }
+  };
 
   const handleReviewCreated = (result) => {
     setReviews((current) => [result.review, ...current]);
@@ -140,500 +325,870 @@ export default function KosDetailPage() {
     if (navigator.clipboard) {
       navigator.clipboard.writeText(window.location.href);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      window.setTimeout(() => setCopied(false), 2000);
     }
   };
 
   if (loading) {
     return (
-      <div className="flex flex-1 items-center justify-center bg-[#f5f7f3] py-28">
-        <div className="animate-spin rounded-full h-10 w-10 border-4 border-[#1f6b58] border-t-transparent" />
+      <div
+        role="status"
+        aria-label="Memuat detail kos"
+        className="flex-1 bg-[var(--jk-cream-50)] py-8"
+      >
+        <span className="sr-only">Memuat detail kos...</span>
+        <div className="mx-auto max-w-[1200px] space-y-6 px-4 sm:px-6 lg:px-8" aria-hidden="true">
+          <div className="h-5 w-48 animate-pulse rounded bg-[var(--jk-cream-200)]" />
+          <div className="h-10 w-2/3 animate-pulse rounded bg-[var(--jk-cream-200)]" />
+          <div className="h-[240px] animate-pulse rounded-[18px] bg-[var(--jk-cream-200)] sm:h-[420px]" />
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+            <div className="h-64 animate-pulse rounded-[14px] bg-[var(--jk-cream-200)] lg:col-span-8" />
+            <div className="h-64 animate-pulse rounded-[18px] bg-[var(--jk-sage-100)] lg:col-span-4" />
+          </div>
+        </div>
       </div>
     );
   }
 
   if (error || !kos) {
     return (
-      <div className="flex flex-1 items-center justify-center bg-[#f5f7f3] px-4 py-20">
-        <div className="jk-card w-full max-w-md space-y-4 p-8 text-center">
-          <FiHome className="w-12 h-12 text-[#b9d5c7] mx-auto" />
-          <h2 className="text-xl font-bold text-[#18352f]">Kos Tidak Ditemukan</h2>
-          <p className="text-xs text-[#60736d]">
+      <div className="flex flex-1 items-center justify-center bg-[var(--jk-cream-50)] px-4 py-20">
+        <div className="w-full max-w-md space-y-4 rounded-[18px] border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] p-8 text-center">
+          <FiHome className="mx-auto h-10 w-10 text-[var(--jk-sage-600)]" aria-hidden="true" />
+          <h1 className="jk-display text-2xl font-semibold text-[var(--jk-ink)]">
+            Kos Tidak Ditemukan
+          </h1>
+          <p className="text-sm leading-relaxed text-[var(--jk-ink-body)]">
             {error || 'Properti kos yang Anda cari mungkin telah dinonaktifkan atau belum disetujui.'}
           </p>
-          <Link
-            to="/kos"
-            className="inline-flex min-h-11 items-center rounded-[14px] bg-[#1f6b58] px-5 py-2.5 text-xs font-bold text-white transition hover:bg-[#18352f]"
-          >
-            ← Kembali ke Pencarian Kos
+          <Link to="/kos" className="jk-btn-primary text-sm">
+            Kembali ke Pencarian Kos
           </Link>
         </div>
       </div>
     );
   }
 
-  const photos = kos.photos || [];
+  const rooms = kos.rooms || [];
+  const availableRooms = rooms.filter((r) => r.is_available);
+  const availableRoomsCount = rooms.length > 0 ? availableRooms.length : kos.available_rooms || 0;
+  const minRoomPrice = rooms.length
+    ? Math.min(...rooms.map((r) => Number(r.price)))
+    : Number(kos.min_price || 0);
+
+  const activeRoom =
+    (selectedRoomId && availableRooms.find((r) => String(r.id) === String(selectedRoomId))) ||
+    availableRooms[0] ||
+    rooms[0] ||
+    null;
+
+  const displayPrice = activeRoom?.price ? Number(activeRoom.price) : minRoomPrice;
+  const displayPeriod = activeRoom?.pay_period || 'bulan';
+  const displayRoomLabel = activeRoom?.room_number || (activeRoom?.id ? `Kamar #${activeRoom.id}` : '');
+
   const primaryPhoto = getPhotoUrl(kos.primary_photo || photos[0]?.photo_url);
-  const otherPhotos = photos.slice(1, 5);
+  const secondaryPhotos = photos.slice(1, 5);
+  const currentModalPhoto = photos[activePhotoIndex] || photos[0];
 
-  const minRoomPrice = kos.rooms?.length
-    ? Math.min(...kos.rooms.map((r) => r.price))
-    : kos.min_price || 0;
+  const isListingBookable =
+    Boolean(kos.is_approved) && kos.status === 'active' && !kos.owner_is_deleted;
+  const bookingBlockReason = kos.owner_is_deleted
+    ? 'Akun pemilik kos ini telah dinonaktifkan sehingga pemesanan tidak dapat diajukan.'
+    : !kos.is_approved || kos.status !== 'active'
+      ? 'Listing kos ini sedang tidak aktif atau belum terverifikasi sehingga pemesanan tidak dapat diajukan.'
+      : '';
 
-  const availableRoomsCount = kos.rooms
-    ? kos.rooms.filter((r) => r.is_available).length
-    : kos.available_rooms || 0;
+  const openBookingForActiveRoom = () => {
+    if (!isListingBookable) return;
+    setBookingModalRoom(
+      activeRoom && activeRoom.is_available
+        ? activeRoom
+        : availableRooms[0] || rooms[0] || { price: minRoomPrice, room_number: 'Kamar Pilihan' }
+    );
+  };
 
-  // Type styling
-  const typeBadgeStyles = {
-    putra: 'bg-[var(--jk-badge-putra)] text-white',
-    putri: 'bg-[var(--jk-badge-putri)] text-white',
-    campur: 'bg-[var(--jk-badge-campur)] text-white',
+  const googleMapsUrl =
+    kos.latitude && kos.longitude
+      ? `https://www.google.com/maps/search/?api=1&query=${kos.latitude},${kos.longitude}`
+      : null;
+
+  const mapKosItem = {
+    ...kos,
+    min_price: minRoomPrice || displayPrice,
   };
 
   return (
-    <div className="flex-1 bg-[#f5f7f3] py-6 sm:py-10">
-      <div className="mx-auto max-w-7xl space-y-8 px-4 sm:px-6 lg:px-8">
-        {/* Breadcrumb & Navigation */}
-        <div className="flex items-center justify-between text-xs text-[#60736d]">
-          <div className="flex items-center gap-2">
-            <Link to="/" className="hover:text-[#1f6b58] transition">
+    <div className="flex-1 bg-[var(--jk-cream-50)] pb-32 pt-4 sm:pt-6 lg:pb-16">
+      <div className="mx-auto max-w-[1200px] space-y-6 px-4 sm:px-6 lg:px-8">
+        {/* Single-row Breadcrumb & Share action (never wraps awkwardly on 390px) */}
+        <div className="flex flex-nowrap items-center justify-between gap-3 text-xs text-[var(--jk-muted)]">
+          <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5">
+            <Link to="/" className="shrink-0 hover:text-[var(--jk-ink)] hover:underline">
               Beranda
             </Link>
-            <span>/</span>
-            <Link to="/kos" className="hover:text-[#1f6b58] transition">
+            <span aria-hidden="true">/</span>
+            <Link to="/kos" className="shrink-0 hover:text-[var(--jk-ink)] hover:underline">
               Cari Kos
             </Link>
-            <span>/</span>
-            <span className="font-semibold text-[#18352f] truncate max-w-[200px] sm:max-w-xs">
-              {kos.name}
-            </span>
-          </div>
+            <span aria-hidden="true">/</span>
+            <span className="truncate font-bold text-[var(--jk-ink)]">{kos.name}</span>
+          </nav>
 
           <button
             type="button"
             onClick={handleShare}
-            className="px-3 py-1.5 rounded-[14px] border border-[#dce7e1] bg-[#fffcf7] hover:bg-[#e6eee9] transition font-medium text-[#31564c] flex items-center gap-1.5 cursor-pointer"
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3 py-1.5 text-xs font-bold text-[var(--jk-ink)] hover:bg-[var(--jk-sage-50)]"
           >
-            <FiShare2 className="w-4 h-4 text-[#60736d]" />
-            <span>{copied ? 'Tautan Disalin!' : 'Bagikan'}</span>
+            <FiShare2 className="h-3.5 w-3.5 text-[var(--jk-wood-500)]" aria-hidden="true" />
+            <span>{copied ? 'Disalin' : 'Bagikan'}</span>
           </button>
         </div>
 
-        {/* Gallery Mosaic (Airbnb / Modern Wireframe Style) */}
-        <section className="space-y-3">
-          <div className="relative rounded-3xl overflow-hidden border border-[#dce7e1] bg-[#e6eee9]">
+        {/* Editorial Property Header ABOVE the Photo Gallery */}
+        <header className="space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`rounded-[7px] px-2.5 py-1 text-xs font-bold capitalize ${
+                TYPE_STYLES[kos.type] || 'bg-[var(--jk-ink)] text-white'
+              }`}
+            >
+              Kos {kos.type || 'Umum'}
+            </span>
+
+            {kos.is_approved && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-success-bg)] px-3 py-1 text-xs font-bold text-[var(--jk-success-text)]">
+                <FiCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Terverifikasi JeJakos</span>
+              </span>
+            )}
+
+            {Number(ratingSummary.avg_rating || kos.avg_rating) > 0 && (
+              <div className="jk-tabular inline-flex items-center gap-1 rounded-full bg-[var(--jk-warn-bg)] px-3 py-1 text-xs font-bold text-[var(--jk-warn-text)]">
+                <FiStar className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                <span>{ratingSummary.avg_rating || kos.avg_rating}</span>
+                <span className="font-medium">
+                  ({ratingSummary.total_reviews || kos.total_reviews || 0} ulasan)
+                </span>
+              </div>
+            )}
+          </div>
+
+          <h1 className="jk-display text-[clamp(1.75rem,3vw+0.8rem,2.75rem)] font-semibold leading-[1.1] text-[var(--jk-ink)]">
+            {kos.name}
+          </h1>
+
+          <p className="flex items-start gap-2 text-sm text-[var(--jk-ink-body)]">
+            <FiMapPin
+              className="mt-0.5 h-4 w-4 shrink-0 text-[var(--jk-wood-500)]"
+              aria-hidden="true"
+            />
+            <span>
+              {kos.district ? `${kos.district}, ` : ''}
+              {kos.address}
+            </span>
+          </p>
+        </header>
+
+        {/* Adaptive Architectural Photo Gallery (0, 1, 2, 3, 4, or 5+ photos with zero blank boxes) */}
+        <section ref={galleryRef} aria-label="Galeri foto properti">
+          <div className="relative overflow-hidden rounded-[18px] border border-[var(--jk-wood-400)]/55 bg-[var(--jk-sage-100)]">
             {photos.length === 0 ? (
-              <div className="aspect-16/9 sm:aspect-21/9 flex flex-col items-center justify-center text-[#91a69d] text-sm">
-                <FiCamera className="w-8 h-8 text-[#b9d5c7] mb-2" />
-                <span>Belum ada foto yang diunggah</span>
+              <div className="flex h-[240px] flex-col items-center justify-center text-sm text-[var(--jk-muted)] sm:h-[380px]">
+                <FiCamera className="mb-2 h-8 w-8 text-[var(--jk-sage-600)]" aria-hidden="true" />
+                <span>Belum ada foto yang diunggah untuk kos ini</span>
               </div>
             ) : photos.length === 1 ? (
-              <div className="aspect-16/9 sm:aspect-21/9 overflow-hidden">
-                <img
+              <button
+                type="button"
+                onClick={() => openLightboxAt(0)}
+                aria-label={`Perbesar foto ${kos.name}`}
+                className="group block h-[240px] w-full overflow-hidden text-left sm:h-[420px]"
+              >
+                <SafeDetailPhoto
+                  imgRef={heroImgRef}
                   src={primaryPhoto}
                   alt={kos.name}
-                  className="w-full h-full object-cover"
+                  width={1200}
+                  height={560}
+                  priority
+                  className="h-[112%] w-full -translate-y-[6%] object-cover transition-transform duration-500 group-hover:scale-[1.02]"
                 />
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-2 aspect-16/10 sm:aspect-21/9">
-                {/* Main large photo */}
-                <div className="md:col-span-2 h-full overflow-hidden">
-                  <img
+              </button>
+            ) : photos.length === 2 ? (
+              <div className="grid h-[240px] grid-cols-1 gap-2 sm:h-[380px] md:h-[420px] md:grid-cols-[1.45fr_1fr]">
+                <button
+                  type="button"
+                  onClick={() => openLightboxAt(0)}
+                  aria-label={`Buka foto utama ${kos.name}`}
+                  className="group relative h-full overflow-hidden text-left"
+                >
+                  <SafeDetailPhoto
+                    imgRef={heroImgRef}
                     src={primaryPhoto}
                     alt={kos.name}
-                    className="w-full h-full object-cover hover:scale-102 transition duration-500 cursor-pointer"
-                    onClick={() => setActivePhotoModal(true)}
+                    width={960}
+                    height={600}
+                    priority
+                    className="h-[112%] w-full -translate-y-[6%] object-cover transition-transform duration-500 group-hover:scale-[1.03]"
                   />
-                </div>
-
-                {/* Sub photos grid */}
-                <div className="hidden md:grid md:col-span-2 grid-cols-2 gap-2 h-full">
-                  {otherPhotos.map((p, idx) => (
-                    <div
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openLightboxAt(1)}
+                  aria-label={`Buka foto 2 dari ${kos.name}`}
+                  className="group hidden h-full overflow-hidden text-left md:block"
+                >
+                  <SafeDetailPhoto
+                    src={getPhotoUrl(secondaryPhotos[0]?.photo_url)}
+                    alt={`${kos.name} foto 2`}
+                    width={640}
+                    height={600}
+                    className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+                  />
+                </button>
+              </div>
+            ) : photos.length === 3 ? (
+              <div className="grid h-[240px] grid-cols-1 gap-2 sm:h-[380px] md:h-[420px] md:grid-cols-[1.45fr_1fr]">
+                <button
+                  type="button"
+                  onClick={() => openLightboxAt(0)}
+                  aria-label={`Buka foto utama ${kos.name}`}
+                  className="group relative h-full overflow-hidden text-left"
+                >
+                  <SafeDetailPhoto
+                    imgRef={heroImgRef}
+                    src={primaryPhoto}
+                    alt={kos.name}
+                    width={960}
+                    height={600}
+                    priority
+                    className="h-[112%] w-full -translate-y-[6%] object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                  />
+                </button>
+                <div className="hidden h-full grid-rows-2 gap-2 md:grid">
+                  {secondaryPhotos.slice(0, 2).map((p, idx) => (
+                    <button
                       key={p.id || idx}
-                      className="h-full overflow-hidden cursor-pointer"
-                      onClick={() => setActivePhotoModal(true)}
+                      type="button"
+                      onClick={() => openLightboxAt(idx + 1)}
+                      aria-label={`Buka foto ${idx + 2} dari ${kos.name}`}
+                      className="group h-full overflow-hidden text-left"
                     >
-                      <img
+                      <SafeDetailPhoto
                         src={getPhotoUrl(p.photo_url)}
-                        alt={`${kos.name} preview ${idx + 2}`}
-                        className="w-full h-full object-cover hover:scale-105 transition duration-500"
+                        alt={`${kos.name} foto ${idx + 2}`}
+                        width={560}
+                        height={300}
+                        className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
                       />
-                    </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : photos.length === 4 ? (
+              <div className="grid h-[240px] grid-cols-1 gap-2 sm:h-[380px] md:h-[420px] md:grid-cols-[1.35fr_1fr]">
+                <button
+                  type="button"
+                  onClick={() => openLightboxAt(0)}
+                  aria-label={`Buka foto utama ${kos.name}`}
+                  className="group relative h-full overflow-hidden text-left"
+                >
+                  <SafeDetailPhoto
+                    imgRef={heroImgRef}
+                    src={primaryPhoto}
+                    alt={kos.name}
+                    width={960}
+                    height={600}
+                    priority
+                    className="h-[112%] w-full -translate-y-[6%] object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                  />
+                </button>
+                <div className="hidden h-full grid-rows-2 gap-2 md:grid">
+                  <button
+                    type="button"
+                    onClick={() => openLightboxAt(1)}
+                    aria-label={`Buka foto 2 dari ${kos.name}`}
+                    className="group h-full overflow-hidden text-left"
+                  >
+                    <SafeDetailPhoto
+                      src={getPhotoUrl(secondaryPhotos[0]?.photo_url)}
+                      alt={`${kos.name} foto 2`}
+                      width={560}
+                      height={280}
+                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+                    />
+                  </button>
+                  <div className="grid h-full grid-cols-2 gap-2">
+                    {secondaryPhotos.slice(1, 3).map((p, idx) => (
+                      <button
+                        key={p.id || idx}
+                        type="button"
+                        onClick={() => openLightboxAt(idx + 2)}
+                        aria-label={`Buka foto ${idx + 3} dari ${kos.name}`}
+                        className="group h-full overflow-hidden text-left"
+                      >
+                        <SafeDetailPhoto
+                          src={getPhotoUrl(p.photo_url)}
+                          alt={`${kos.name} foto ${idx + 3}`}
+                          width={320}
+                          height={280}
+                          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="grid h-[240px] grid-cols-1 gap-2 sm:h-[380px] md:h-[420px] md:grid-cols-4">
+                <button
+                  type="button"
+                  onClick={() => openLightboxAt(0)}
+                  aria-label={`Buka foto utama ${kos.name}`}
+                  className="group relative h-full overflow-hidden text-left md:col-span-2"
+                >
+                  <SafeDetailPhoto
+                    imgRef={heroImgRef}
+                    src={primaryPhoto}
+                    alt={kos.name}
+                    width={960}
+                    height={600}
+                    priority
+                    className="h-[112%] w-full -translate-y-[6%] object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                  />
+                </button>
+                <div className="hidden h-full grid-cols-2 grid-rows-2 gap-2 md:col-span-2 md:grid">
+                  {secondaryPhotos.slice(0, 4).map((p, idx) => (
+                    <button
+                      key={p.id || idx}
+                      type="button"
+                      onClick={() => openLightboxAt(idx + 1)}
+                      aria-label={`Buka foto ${idx + 2} dari ${kos.name}`}
+                      className="group h-full overflow-hidden text-left"
+                    >
+                      <SafeDetailPhoto
+                        src={getPhotoUrl(p.photo_url)}
+                        alt={`${kos.name} foto ${idx + 2}`}
+                        width={480}
+                        height={300}
+                        className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+                      />
+                    </button>
                   ))}
                 </div>
               </div>
             )}
 
-            {/* View All Photos Button */}
             {photos.length > 1 && (
               <button
                 type="button"
-                onClick={() => setActivePhotoModal(true)}
-                className="absolute bottom-4 right-4 px-3.5 py-2 rounded-[14px] bg-[#18352f]/85 hover:bg-[#18352f] text-white text-xs font-bold backdrop-blur-xs transition shadow-md flex items-center gap-1.5 cursor-pointer"
+                onClick={() => openLightboxAt(0)}
+                className="jk-tabular absolute bottom-3.5 right-3.5 inline-flex min-h-10 items-center gap-2 rounded-[10px] border border-[var(--jk-cream-50)]/30 bg-[var(--jk-sage-900)]/90 px-3.5 py-2 text-xs font-bold text-[var(--jk-cream-50)] backdrop-blur-xs hover:bg-[var(--jk-sage-900)]"
               >
-                <FiCamera className="w-3.5 h-3.5" />
+                <FiCamera className="h-4 w-4" aria-hidden="true" />
                 <span>Lihat Semua ({photos.length} Foto)</span>
               </button>
             )}
           </div>
         </section>
 
-        {/* Main Grid: Details (Left 8 cols) + Sticky Booking Card (Right 4 cols) */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {/* Left Details Column */}
-          <div className="lg:col-span-8 space-y-8">
-            {/* Title & Key Meta */}
-            <div className="jk-card space-y-4 p-6">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={`text-xs uppercase font-extrabold px-3 py-1 rounded-lg ${
-                    typeBadgeStyles[kos.type] || 'bg-slate-700 text-white'
-                  }`}
-                >
-                  Kos {kos.type}
-                </span>
-
-                {kos.is_approved && (
-                  <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-[#e6eee9] text-[#1f6b58] border border-[#b9d5c7] flex items-center gap-1">
-                    <FiCheck className="w-3.5 h-3.5 text-[#1f6b58]" /> Terverifikasi JeJakos
-                  </span>
-                )}
-
-                {kos.avg_rating > 0 && (
-                  <div className="flex items-center gap-1 font-bold text-xs text-[var(--jk-rating)] bg-[var(--jk-rating-bg)] border border-[#e7c68a] px-2.5 py-1 rounded-lg">
-                    <FiStar className="w-3.5 h-3.5 fill-[var(--jk-rating)] text-[var(--jk-rating)]" />
-                    <span>{kos.avg_rating}</span>
-                    <span className="text-[#91a69d] font-normal">
-                      ({kos.total_reviews || 0} ulasan)
-                    </span>
-                  </div>
-                )}
-              </div>
-
+        {/* Main 2-column content: clean hairline editorial flow left + sticky sage booking card right */}
+        <div className="grid grid-cols-1 items-start gap-8 pt-1 lg:grid-cols-12 lg:gap-10">
+          {/* Left Editorial Column (8 cols) */}
+          <div className="space-y-8 lg:col-span-8">
+            {/* Compact Architectural Spec Strip (no clipping on 390px) */}
+            <dl className="grid grid-cols-3 gap-3 rounded-[14px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-4">
               <div>
-                <h1 className="font-[family-name:var(--font-display)] text-3xl leading-tight text-[#18352f] sm:text-5xl">
-                  {kos.name}
-                </h1>
-                <p className="text-sm text-[#60736d] mt-1 flex items-start gap-1">
-                  <FiMapPin className="w-4 h-4 text-[#c9784a] shrink-0 mt-0.5" />
-                  <span>
-                    {kos.district ? `${kos.district}, ` : ''}{kos.address}
-                  </span>
-                </p>
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-[var(--jk-muted)]">
+                  Tipe
+                </dt>
+                <dd className="mt-1 text-sm font-bold capitalize text-[var(--jk-ink)]">
+                  Kos {kos.type || 'Umum'}
+                </dd>
               </div>
-
-              {/* Quick Summary Row */}
-              <div className="grid grid-cols-3 gap-3 pt-3 border-t border-[#dce7e1] text-center">
-                <div className="p-3 rounded-2xl bg-[#f5efe4]/40">
-                  <span className="text-[11px] text-[#60736d] font-medium block">Tipe Hunian</span>
-                  <span className="text-xs sm:text-sm font-bold text-[#18352f] capitalize">
-                    {kos.type}
-                  </span>
-                </div>
-                <div className="p-3 rounded-2xl bg-[#f5efe4]/40">
-                  <span className="text-[11px] text-[#60736d] font-medium block">Kamar Tersedia</span>
-                  <span className="text-xs sm:text-sm font-bold text-[#1f6b58]">
-                    {availableRoomsCount} Unit
-                  </span>
-                </div>
-                <div className="p-3 rounded-2xl bg-[#f5efe4]/40">
-                  <span className="text-[11px] text-[#60736d] font-medium block">Kecamatan</span>
-                  <span className="text-xs sm:text-sm font-bold text-[#18352f] truncate block">
-                    {kos.district || 'Kota Jambi'}
-                  </span>
-                </div>
+              <div className="border-l border-[var(--jk-cream-300)] pl-3">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-[var(--jk-muted)]">
+                  Ketersediaan
+                </dt>
+                <dd className="jk-tabular mt-1 text-sm font-bold text-[var(--jk-sage-700)]">
+                  {availableRoomsCount} / {rooms.length || availableRoomsCount} Unit
+                </dd>
               </div>
-            </div>
+              <div className="border-l border-[var(--jk-cream-300)] pl-3">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-[var(--jk-muted)]">
+                  Kecamatan
+                </dt>
+                <dd className="mt-1 text-sm font-bold leading-snug text-[var(--jk-ink)]">
+                  {kos.district || 'Kota Jambi'}
+                </dd>
+              </div>
+            </dl>
 
             {/* Description */}
-            <div className="p-6 bg-[#fffcf7] rounded-3xl border border-[#dce7e1] shadow-xs space-y-3">
-              <h2 className="text-base font-bold text-[#18352f] flex items-center gap-2">
-                <FiFileText className="w-4 h-4 text-[#1f6b58]" />
-                <span>Deskripsi Properti</span>
+            <section className="space-y-3 border-t border-[var(--jk-cream-300)] pt-7">
+              <h2 className="jk-display text-xl font-semibold text-[var(--jk-ink)] sm:text-2xl">
+                Deskripsi Properti
               </h2>
-              <p className="text-sm text-[#60736d] leading-relaxed whitespace-pre-line">
+              <p className="max-w-[68ch] whitespace-pre-line text-sm leading-relaxed text-[var(--jk-ink-body)]">
                 {kos.description ||
-                  'Kos bersih, aman, dan nyaman di lingkungan strategis Provinsi Jambi. Dekat fasilitas umum, warung makan, dan akses jalan utama.'}
+                  'Kos bersih, aman, dan nyaman di lingkungan strategis Provinsi Jambi. Dekat fasilitas umum, tempat makan, dan akses jalan utama.'}
               </p>
-            </div>
+            </section>
 
-            {/* Facilities */}
-            <div className="jk-card space-y-4 p-6">
-              <h2 className="text-base font-bold text-[#18352f] flex items-center gap-2">
-                <FiCheck className="w-4 h-4 text-[#1f6b58]" />
-                <span>Fasilitas Kos</span>
+            {/* Facilities with semantic icons */}
+            <section className="space-y-4 border-t border-[var(--jk-cream-300)] pt-7">
+              <h2 className="jk-display text-xl font-semibold text-[var(--jk-ink)] sm:text-2xl">
+                Fasilitas Kos
               </h2>
               {kos.facilities && kos.facilities.length > 0 ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {kos.facilities.map((f) => (
-                    <div
-                      key={f.id || f.name}
-                      className="flex items-center gap-2.5 p-3 rounded-xl bg-[#e6eee9]/50 border border-[#dce7e1] text-xs font-semibold text-[#31564c]"
-                    >
-                      <FiCheck className="w-3.5 h-3.5 text-[#1f6b58]" />
-                      <span>{f.name}</span>
-                    </div>
-                  ))}
-                </div>
+                <ul className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
+                  {kos.facilities.map((f) => {
+                    const FacilityIcon = getFacilityIcon(f.name);
+                    return (
+                      <li
+                        key={f.id || f.name}
+                        className="flex items-center gap-2.5 text-sm font-medium text-[var(--jk-ink)]"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] border border-[var(--jk-sage-200)] bg-[var(--jk-sage-100)] text-[var(--jk-sage-700)]"
+                        >
+                          <FacilityIcon className="h-4 w-4" />
+                        </span>
+                        <span className="leading-snug">{f.name}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
               ) : (
-                <p className="text-xs text-[#60736d]">Belum ada daftar fasilitas terperinci.</p>
+                <p className="text-sm text-[var(--jk-muted)]">
+                  Belum ada daftar fasilitas terperinci untuk kos ini.
+                </p>
               )}
-            </div>
+            </section>
 
-            {/* Rooms Available (Daftar Kamar) */}
-            <div className="jk-card space-y-4 p-6">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-bold text-[#18352f] flex items-center gap-2">
-                  <FiGrid className="w-4 h-4 text-[#1f6b58]" />
-                  <span>Daftar Kamar & Pilihan Sewa</span>
-                </h2>
-                <span className="text-xs text-[#60736d]">
-                  {kos.rooms?.length || 0} unit terdaftar
+            {/* Interactive Room Selector synced to Sticky Booking Card */}
+            <section id="daftar-kamar" className="space-y-4 border-t border-[var(--jk-cream-300)] pt-7">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <h2 className="jk-display text-xl font-semibold text-[var(--jk-ink)] sm:text-2xl">
+                    Daftar Kamar &amp; Pilihan Sewa
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[var(--jk-muted)]">
+                    Pilih unit kamar yang tersedia untuk melihat harga dan langsung melanjutkan pemesanan.
+                  </p>
+                </div>
+                <span className="jk-tabular text-xs font-bold text-[var(--jk-sage-700)]">
+                  {availableRoomsCount} tersedia dari {rooms.length} unit
                 </span>
               </div>
 
-              {!kos.rooms || kos.rooms.length === 0 ? (
-                <p className="text-xs text-[#60736d]">Belum ada data kamar untuk kos ini.</p>
+              {rooms.length === 0 ? (
+                <p className="text-sm text-[var(--jk-muted)]">
+                  Belum ada data kamar yang ditambahkan pemilik.
+                </p>
               ) : (
-                <div className="space-y-3">
-                  {kos.rooms.map((room) => (
-                    <div
-                      key={room.id}
-                      className="p-4 rounded-2xl border border-[#dce7e1] hover:border-[#1f6b58]/50 transition flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-[#f5efe4]/30"
-                    >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h3 className="text-sm font-bold text-[#18352f]">
-                            {room.room_number || `Kamar #${room.id}`}
-                          </h3>
-                          <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
-                              room.is_available
-                                ? 'bg-[#e6eee9] text-[#1f6b58]'
-                                : 'bg-[#dce7e1] text-[#60736d]'
-                            }`}
-                          >
-                            {room.is_available ? (
-                              <>
-                                <FiCheck className="w-3 h-3" /> Tersedia
-                              </>
-                            ) : (
-                              <>
-                                <FiX className="w-3 h-3" /> Terisi
-                              </>
-                            )}
-                          </span>
-                        </div>
-                        <p className="text-xs font-extrabold text-[#1f6b58] mt-1">
-                          {formatCurrency(room.price)}
-                          <span className="text-[11px] font-normal text-[#60736d]">
-                            /{room.pay_period}
-                          </span>
-                        </p>
-                        {room.description && (
-                          <p className="text-xs text-[#60736d] mt-1 line-clamp-1">
-                            {room.description}
-                          </p>
-                        )}
-                      </div>
+                <div className="space-y-2.5">
+                  {rooms.map((room) => {
+                    const isSelected = activeRoom && String(activeRoom.id) === String(room.id);
+                    const isAvail = Boolean(room.is_available);
 
-                      <button
-                        type="button"
-                        onClick={() => setBookingModalRoom(room)}
-                        disabled={!room.is_available}
-                        className={`px-4 py-2 text-xs font-bold rounded-xl transition shadow-xs shrink-0 ${
-                          room.is_available
-                            ? 'bg-[#1f6b58] hover:bg-[#18352f] text-white'
-                            : 'bg-[#dce7e1] text-[#91a69d] cursor-not-allowed'
+                    return (
+                      <div
+                        key={room.id}
+                        className={`relative overflow-hidden rounded-[14px] border transition-colors ${
+                          !isAvail
+                            ? 'border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)]/70 opacity-80'
+                            : isSelected
+                              ? 'border-[var(--jk-wood-500)] bg-[var(--jk-sage-50)] shadow-xs'
+                              : 'border-[var(--jk-cream-300)] bg-[var(--jk-cream-50)] hover:border-[var(--jk-sage-border)]'
                         }`}
                       >
-                        {room.is_available ? 'Pesan Kamar' : 'Sudah Terisi'}
-                      </button>
-                    </div>
-                  ))}
+                        {isSelected && isAvail && (
+                          <motion.span
+                            layoutId="detail-selected-room-bar"
+                            transition={shouldReduceMotion ? { duration: 0 } : JK_MOTION.springSnappy}
+                            className="absolute inset-y-0 left-0 w-1 bg-[var(--jk-wood-500)]"
+                            aria-hidden="true"
+                          />
+                        )}
+
+                        <div className="flex flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="text-base font-bold text-[var(--jk-ink)]">
+                                {room.room_number || `Kamar #${room.id}`}
+                              </h3>
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                  isAvail
+                                    ? 'bg-[var(--jk-success-bg)] text-[var(--jk-success-text)]'
+                                    : 'bg-[var(--jk-cream-200)] text-[var(--jk-muted)]'
+                                }`}
+                              >
+                                {isAvail ? (
+                                  <>
+                                    <FiCheck className="h-3 w-3" aria-hidden="true" />
+                                    <span>Tersedia</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <FiX className="h-3 w-3" aria-hidden="true" />
+                                    <span>Terisi</span>
+                                  </>
+                                )}
+                              </span>
+                              {isSelected && isAvail && (
+                                <span className="rounded-full bg-[var(--jk-wood-500)] px-2.5 py-0.5 text-[11px] font-bold text-white">
+                                  Unit Dipilih
+                                </span>
+                              )}
+                            </div>
+
+                            <p className="jk-tabular text-base font-extrabold text-[var(--jk-wood-500)]">
+                              {formatCurrency(room.price)}
+                              <span className="ml-1 text-xs font-medium text-[var(--jk-muted)]">
+                                /{room.pay_period}
+                              </span>
+                            </p>
+
+                            {room.description && (
+                              <p className="text-xs leading-relaxed text-[var(--jk-muted)]">
+                                {room.description}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-2">
+                            {isAvail ? (
+                              <>
+                                {!isSelected && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedRoomId(room.id)}
+                                    className="jk-btn-outline min-h-10 px-3.5 py-2 text-xs"
+                                  >
+                                    Pilih Unit
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={!isListingBookable}
+                                  onClick={() => {
+                                    if (!isListingBookable) return;
+                                    setSelectedRoomId(room.id);
+                                    setBookingModalRoom(room);
+                                  }}
+                                  className={`min-h-10 rounded-[10px] border px-3.5 py-2 text-xs font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                                    isSelected
+                                      ? 'border-[var(--jk-sage-700)] bg-[var(--jk-sage-700)] text-white hover:bg-[var(--jk-sage-900)]'
+                                      : 'border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] text-[var(--jk-ink)] hover:border-[var(--jk-sage-border)] hover:bg-[var(--jk-sage-50)]'
+                                  }`}
+                                >
+                                  {isListingBookable ? 'Pesan Unit Ini' : 'Tidak Dapat Dipesan'}
+                                </button>
+                              </>
+                            ) : (
+                              <span className="text-xs font-semibold text-[var(--jk-muted)]">
+                                Tidak tersedia
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
-            </div>
+            </section>
 
-            {/* Map & Landmark Distances (F-12 & F-13) */}
-            <div className="jk-card space-y-4 p-6">
-              <h2 className="text-base font-bold text-[#18352f] flex items-center gap-2">
-                <FiMapPin className="w-4 h-4 text-[#c9784a]" />
-                <span>Lokasi & Jarak ke Kampus / Kantor</span>
-              </h2>
+            {/* Location & Landmark Distances */}
+            <section className="space-y-4 border-t border-[var(--jk-cream-300)] pt-7">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="jk-display text-xl font-semibold text-[var(--jk-ink)] sm:text-2xl">
+                  Lokasi &amp; Jarak ke Kampus
+                </h2>
+                {googleMapsUrl && (
+                  <a
+                    href={googleMapsUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3 py-1.5 text-xs font-bold text-[var(--jk-ink)] hover:bg-[var(--jk-sage-50)]"
+                  >
+                    <span>Buka di Google Maps</span>
+                    <FiExternalLink className="h-3.5 w-3.5 text-[var(--jk-wood-500)]" aria-hidden="true" />
+                  </a>
+                )}
+              </div>
 
-              {/* Distance Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {JAMBI_LANDMARKS.map((lm) => {
-                  const dist = calculateDistanceKm(
-                    kos.latitude,
-                    kos.longitude,
-                    lm.lat,
-                    lm.lng
-                  );
+                  const dist = calculateDistanceKm(kos.latitude, kos.longitude, lm.lat, lm.lng);
                   const LandmarkIcon = lm.icon;
-
                   return (
                     <div
                       key={lm.name}
-                      className="p-3 bg-[#f5efe4]/40 rounded-2xl border border-[#dce7e1] text-left space-y-1"
+                      className="space-y-1.5 rounded-[12px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-3.5"
                     >
-                      <div className="text-[#c9784a]">
-                        <LandmarkIcon className="w-5 h-5" />
-                      </div>
-                      <span className="text-[11px] font-bold text-[#18352f] block line-clamp-1">
+                      <LandmarkIcon
+                        className="h-4 w-4 text-[var(--jk-wood-500)]"
+                        aria-hidden="true"
+                      />
+                      <span className="line-clamp-1 block text-xs font-bold text-[var(--jk-ink)]">
                         {lm.name.split(' (')[0]}
                       </span>
-                      <span className="text-xs font-extrabold text-[#1f6b58] block">
-                        {dist} km
+                      <span className="jk-tabular block text-sm font-extrabold text-[var(--jk-sage-700)]">
+                        {formatDistanceLabel(dist)}
                       </span>
                     </div>
                   );
                 })}
               </div>
 
-              {/* Embedded Leaflet Map */}
-              <div className="rounded-2xl overflow-hidden border border-[#dce7e1]">
-                <KosMap
-                  kosList={[kos]}
-                  center={[kos.latitude, kos.longitude]}
-                  zoom={15}
-                  className="h-[360px]"
-                />
-              </div>
-            </div>
+              <KosMap
+                kosList={[mapKosItem]}
+                center={[kos.latitude, kos.longitude]}
+                zoom={15}
+                showLegend={false}
+                className="h-[360px]"
+              />
+            </section>
 
-            {/* Reviews Section */}
-            <div className="jk-card space-y-4 p-6">
+            {/* Reviews */}
+            <section className="space-y-6 border-t border-[var(--jk-cream-300)] pt-7">
               <ReviewList reviews={reviews} summary={ratingSummary} />
-              {user?.role === 'pencari' && <ReviewForm bookings={reviewBookings} onCreated={handleReviewCreated} />}
-            </div>
+              {user?.role === 'pencari' && (
+                <ReviewForm bookings={reviewBookings} onCreated={handleReviewCreated} />
+              )}
+            </section>
           </div>
 
-          {/* Right Sticky Booking & Owner Card */}
-          <div className="lg:col-span-4 sticky top-20 space-y-4">
-            <div className="p-6 bg-[#fffcf7] rounded-3xl border border-[#dce7e1] shadow-md space-y-5">
-              <div>
-                <span className="text-xs text-[#91a69d] block font-medium">Harga Sewa Mulai</span>
-                <div className="flex items-baseline gap-1 mt-0.5">
-                  <span className="text-2xl sm:text-3xl font-extrabold text-[#1f6b58]">
-                    {formatCurrency(minRoomPrice)}
+          {/* Right Sticky Booking Card (Sage-100, synced to selected room) */}
+          <aside className="lg:sticky lg:top-24 lg:col-span-4">
+            <div className="space-y-5 rounded-[18px] border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] p-5 shadow-[var(--jk-shadow-lift)] sm:p-6">
+              <div className="space-y-1">
+                <span className="block text-xs font-semibold text-[var(--jk-sage-700)]">
+                  {activeRoom?.is_available && displayRoomLabel
+                    ? `Unit dipilih: ${displayRoomLabel}`
+                    : 'Harga sewa mulai'}
+                </span>
+                <div className="jk-tabular flex items-baseline gap-1.5">
+                  <span className="text-2xl font-extrabold text-[var(--jk-wood-500)] sm:text-3xl">
+                    {formatCurrency(displayPrice)}
                   </span>
-                  <span className="text-xs text-[#60736d] font-medium">/bulan</span>
+                  <span className="text-xs font-semibold text-[var(--jk-muted)]">
+                    /{displayPeriod}
+                  </span>
                 </div>
+                <p className="jk-tabular text-xs font-medium text-[var(--jk-ink-body)]">
+                  {availableRoomsCount > 0
+                    ? `${availableRoomsCount} kamar siap huni saat ini`
+                    : 'Semua kamar sedang terisi'}
+                </p>
               </div>
 
-              <div className="space-y-2 pt-2 border-t border-[#dce7e1]">
+              {chatError && (
+                <div
+                  role="alert"
+                  className="rounded-[10px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] p-3 text-xs font-medium text-[var(--jk-danger-text)]"
+                >
+                  {chatError}
+                </div>
+              )}
+
+              {bookingBlockReason && (
+                <div
+                  role="status"
+                  className="rounded-[10px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] p-3 text-xs font-medium text-[var(--jk-danger-text)]"
+                >
+                  {bookingBlockReason}
+                </div>
+              )}
+
+              <div className="space-y-2.5 border-t border-[var(--jk-sage-200)] pt-4">
                 <button
                   type="button"
-                  onClick={() =>
-                    setBookingModalRoom(
-                      kos.rooms?.find((r) => r.is_available) ||
-                        kos.rooms?.[0] || { price: minRoomPrice, room_number: 'Kamar Pilihan' }
-                    )
-                  }
-                  disabled={availableRoomsCount === 0}
-                  className={`w-full py-3 text-xs sm:text-sm font-bold rounded-xl transition shadow-sm ${
-                    availableRoomsCount > 0
-                      ? 'bg-[#1f6b58] hover:bg-[#18352f] text-white cursor-pointer'
-                      : 'bg-[#dce7e1] text-[#91a69d] cursor-not-allowed'
-                  }`}
+                  onClick={openBookingForActiveRoom}
+                  disabled={!isListingBookable || availableRoomsCount === 0}
+                  className="jk-btn-primary w-full text-sm disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {availableRoomsCount > 0 ? 'Pesan Kamar Sekarang' : 'Kamar Saat Ini Penuh'}
+                  {!isListingBookable
+                    ? 'Pemesanan Tidak Tersedia'
+                    : availableRoomsCount > 0
+                      ? displayRoomLabel
+                        ? `Pesan ${displayRoomLabel}`
+                        : 'Pesan Kamar Sekarang'
+                      : 'Kamar Saat Ini Penuh'}
                 </button>
 
                 <button
                   type="button"
                   onClick={handleChatOwner}
                   disabled={startingChat}
-                  className="w-full py-2.5 text-xs font-bold text-[#1f6b58] bg-[#e6eee9] hover:bg-[#dce7e1] border border-[#b9d5c7] rounded-[14px] transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  className="jk-btn-outline w-full bg-[var(--jk-cream-50)] text-xs sm:text-sm"
                 >
-                  <FiMessageCircle className="w-3.5 h-3.5" />
+                  <FiMessageCircle className="h-4 w-4 text-[var(--jk-sage-700)]" aria-hidden="true" />
                   <span>{startingChat ? 'Menghubungkan...' : 'Chat Pemilik di JeJakos'}</span>
                 </button>
 
                 {kos.owner_phone && (
                   <a
-                    href={`https://wa.me/${kos.owner_phone.replace(/^0/, '62').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Halo ${kos.owner_name || 'Pemilik Kos'}, saya tertarik dengan ${kos.name} di JeJakos.`)}`}
+                    href={`https://wa.me/${kos.owner_phone
+                      .replace(/^0/, '62')
+                      .replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+                      `Halo ${kos.owner_name || 'Pemilik Kos'}, saya tertarik dengan ${kos.name} di JeJakos.`
+                    )}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="w-full py-2.5 text-xs font-bold text-[#1f6b58] bg-[#e6eee9] hover:bg-[#dce7e1] border border-[#b9d5c7] rounded-[14px] transition flex items-center justify-center gap-1.5"
+                    className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-[10px] px-3 text-xs font-bold text-[var(--jk-sage-700)] underline-offset-4 hover:text-[var(--jk-ink)] hover:underline"
                   >
-                    <FiMessageSquare className="w-3.5 h-3.5" />
-                    <span>Hubungi Pemilik (WhatsApp)</span>
+                    <FiMessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Atau hubungi via WhatsApp</span>
                   </a>
                 )}
               </div>
 
-              {/* Owner Info Profile Snippet */}
-              <div className="pt-4 border-t border-[#dce7e1] flex items-center gap-3">
-                {kos.owner_photo ? (
-                  <img
-                    src={getPhotoUrl(kos.owner_photo)}
-                    alt={kos.owner_name || 'Pemilik'}
-                    className="w-11 h-11 rounded-full object-cover border border-[#1f6b58]"
-                  />
-                ) : (
-                  <div className="w-11 h-11 rounded-full bg-[#e6eee9] text-[#1f6b58] text-sm font-bold flex items-center justify-center border border-[#1f6b58] shrink-0">
-                    {(kos.owner_name || 'P')[0].toUpperCase()}
-                  </div>
-                )}
-                <div className="text-xs leading-tight">
-                  <p className="font-bold text-[#18352f]">{kos.owner_name || 'Pemilik Kos Terverifikasi'}</p>
-                  <p className="text-[11px] text-[#60736d] mt-0.5">Pemilik Properti di Jambi</p>
+              {/* Owner profile snippet */}
+              <div className="flex items-center gap-3 border-t border-[var(--jk-sage-200)] pt-4">
+                <OwnerAvatar src={getPhotoUrl(kos.owner_photo)} name={kos.owner_name} />
+                <div className="min-w-0 text-xs leading-snug">
+                  <p className="truncate font-bold text-[var(--jk-ink)]">
+                    {kos.owner_name || 'Pemilik Kos Terverifikasi'}
+                  </p>
+                  <p className="mt-0.5 text-[var(--jk-muted)]">Pemilik properti di Jambi</p>
                 </div>
               </div>
             </div>
+          </aside>
+        </div>
+      </div>
+
+      {/* Mobile Sticky Bottom Action Bar with Price + Safe-Area Padding (Chatbot FAB hidden on < lg) */}
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--jk-cream-300)] bg-[var(--jk-cream-50)]/96 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[var(--jk-shadow-overlay)] backdrop-blur-md lg:hidden">
+        <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="jk-tabular truncate text-base font-extrabold leading-tight text-[var(--jk-wood-500)]">
+              {formatCurrency(displayPrice)}
+              <span className="ml-0.5 text-[11px] font-medium text-[var(--jk-muted)]">
+                /{displayPeriod === 'bulanan' ? 'bln' : displayPeriod}
+              </span>
+            </p>
+            <p className="truncate text-[11px] font-semibold text-[var(--jk-muted)]">
+              {displayRoomLabel || `${availableRoomsCount} kamar tersedia`}
+            </p>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={handleChatOwner}
+              disabled={startingChat}
+              aria-label="Chat pemilik kos"
+              className="jk-btn-outline min-h-11 px-3 text-xs"
+            >
+              <FiMessageCircle className="h-4 w-4 text-[var(--jk-sage-700)]" aria-hidden="true" />
+              <span>Chat</span>
+            </button>
+            <button
+              type="button"
+              onClick={openBookingForActiveRoom}
+              disabled={!isListingBookable || availableRoomsCount === 0}
+              className="jk-btn-primary min-h-11 px-4 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {!isListingBookable
+                ? 'Nonaktif'
+                : availableRoomsCount > 0
+                  ? 'Pesan Kamar'
+                  : 'Penuh'}
+            </button>
           </div>
         </div>
       </div>
 
-      {/* Lightbox / All Photos Modal */}
-      {activePhotoModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#18352f]/85 backdrop-blur-xs">
-          <div className="bg-[#fffcf7] rounded-3xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-[#dce7e1]">
-              <h3 className="font-bold text-sm text-[#18352f]">
-                Galeri Foto — {kos.name} ({photos.length} Foto)
-              </h3>
-              <button
-                type="button"
-                onClick={() => setActivePhotoModal(false)}
-                aria-label="Tutup"
-                className="p-1 rounded-lg text-[#91a69d] hover:text-[#18352f] cursor-pointer"
-              >
-                <FiX className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {photos.map((p, idx) => (
-                <div key={p.id || idx} className="rounded-2xl overflow-hidden border border-[#dce7e1] aspect-16/10">
-                  <img
-                    src={getPhotoUrl(p.photo_url)}
-                    alt={`${kos.name} ${idx + 1}`}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Accessible Photo Gallery Lightbox Modal */}
+      <AnimatedModal
+        isOpen={activePhotoModal}
+        onClose={() => setActivePhotoModal(false)}
+        title={`Galeri Foto: ${kos.name}`}
+        subtitle={`${activePhotoIndex + 1} dari ${photos.length} foto`}
+        maxWidthClass="max-w-4xl"
+      >
+        {currentModalPhoto && (
+          <div className="space-y-4">
+            <div className="relative overflow-hidden rounded-[14px] border border-[var(--jk-cream-300)] bg-[var(--jk-sage-900)]">
+              <div className="aspect-[16/10] w-full">
+                <SafeDetailPhoto
+                  src={getPhotoUrl(currentModalPhoto.photo_url)}
+                  alt={`${kos.name} foto ${activePhotoIndex + 1}`}
+                  className="h-full w-full object-contain"
+                />
+              </div>
 
-      {/* Booking Form Modal (F-27) */}
+              {photos.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActivePhotoIndex((i) => (i - 1 + photos.length) % photos.length)
+                    }
+                    aria-label="Foto sebelumnya"
+                    className="absolute left-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--jk-cream-50)]/30 bg-[var(--jk-sage-900)]/85 text-white hover:bg-[var(--jk-wood-500)]"
+                  >
+                    <FiChevronLeft className="h-5 w-5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActivePhotoIndex((i) => (i + 1) % photos.length)}
+                    aria-label="Foto berikutnya"
+                    className="absolute right-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--jk-cream-50)]/30 bg-[var(--jk-sage-900)]/85 text-white hover:bg-[var(--jk-wood-500)]"
+                  >
+                    <FiChevronRight className="h-5 w-5" aria-hidden="true" />
+                  </button>
+                </>
+              )}
+            </div>
+
+            {photos.length > 1 && (
+              <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+                {photos.map((p, idx) => (
+                  <button
+                    key={p.id || idx}
+                    type="button"
+                    onClick={() => setActivePhotoIndex(idx)}
+                    aria-label={`Pilih foto ${idx + 1}`}
+                    aria-current={idx === activePhotoIndex ? 'true' : undefined}
+                    className={`aspect-[16/10] overflow-hidden rounded-[8px] border-2 ${
+                      idx === activePhotoIndex
+                        ? 'border-[var(--jk-wood-500)]'
+                        : 'border-transparent opacity-75 hover:opacity-100'
+                    }`}
+                  >
+                    <SafeDetailPhoto
+                      src={getPhotoUrl(p.photo_url)}
+                      alt=""
+                      className="h-full w-full object-cover"
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </AnimatedModal>
+
+      {/* Booking Form Modal */}
       <BookingModal
         isOpen={Boolean(bookingModalRoom)}
         onClose={() => setBookingModalRoom(null)}
         kos={kos}
         initialRoom={bookingModalRoom}
         onBookingSuccess={() => {
-          // Re-fetch kos detail to update room status if needed
-          api.get(`/kos/${id}`).then((res) => {
-            if (res.data?.kos) setKos(res.data.kos);
-          }).catch(() => {});
+          api
+            .get(`/kos/${id}`)
+            .then((res) => {
+              if (res.data?.kos) setKos(res.data.kos);
+            })
+            .catch(() => {});
         }}
       />
     </div>

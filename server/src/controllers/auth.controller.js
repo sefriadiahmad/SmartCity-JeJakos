@@ -17,9 +17,39 @@ const refreshCookieOptions = {
   maxAge: 7 * 24 * 60 * 60 * 1000,
 };
 
+function getEffectiveRole(user) {
+  if (!user) return null;
+  if (user.role === 'pemilik' && !user.is_approved) {
+    return 'pencari';
+  }
+  return user.role;
+}
+
+function serializeAuthUser(user) {
+  if (!user) return null;
+  const isApproved = Boolean(user.is_approved);
+  const partnerPending = user.role === 'pemilik' && !isApproved;
+  return {
+    id: user.id,
+    email: user.email,
+    role: getEffectiveRole(user),
+    name: user.name,
+    phone: user.phone,
+    photo_url: user.photo_url,
+    is_verified: Boolean(user.is_verified),
+    is_approved: isApproved,
+    partner_pending: partnerPending,
+    partner_rejected: Boolean(user.partner_rejected_at && user.role === 'pencari'),
+    is_deleted: Boolean(user.deleted_at),
+    created_at: user.created_at,
+    updated_at: user.updated_at,
+  };
+}
+
 function createSession(res, user) {
+  const effectiveRole = getEffectiveRole(user);
   const accessToken = jwt.sign(
-    { id: user.id, email: user.email, role: user.role },
+    { id: user.id, email: user.email, role: effectiveRole },
     process.env.JWT_SECRET,
     { expiresIn: '7d' }
   );
@@ -29,7 +59,71 @@ function createSession(res, user) {
   res.cookie('refreshToken', refreshToken, refreshCookieOptions);
 }
 
+const GOOGLE_AVATAR_RE = /^https:\/\/lh\d+\.googleusercontent\.com\//i;
+
+function normalizeGooglePhoto(picture) {
+  if (typeof picture !== 'string') return null;
+  const trimmed = picture.trim();
+  // Google profile URLs can exceed users.photo_url VARCHAR(500).
+  if (!trimmed || trimmed.length > 500) return null;
+  return trimmed;
+}
+
+async function syncGoogleUser(profile) {
+  const email = profile.email.toLowerCase().trim();
+  const googleName = typeof profile.name === 'string' && profile.name.trim() ? profile.name.trim() : null;
+  const googlePhoto = normalizeGooglePhoto(profile.picture);
+
+  let user = await UserModel.findByEmail(email);
+  if (!user) {
+    const password_hash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
+    const userId = await UserModel.create({
+      email,
+      password_hash,
+      role: 'pencari',
+      name: googleName,
+      photo_url: googlePhoto,
+      is_verified: true,
+      is_approved: false,
+    });
+    user = await UserModel.findById(userId, true);
+    return { user, disabled: false };
+  }
+
+  if (user.deleted_at) {
+    return { user, disabled: true };
+  }
+
+  const profileUpdates = {};
+  if ((!user.name || !String(user.name).trim()) && googleName) {
+    profileUpdates.name = googleName;
+  }
+
+  const hasCustomPhoto = Boolean(user.photo_url) && !GOOGLE_AVATAR_RE.test(user.photo_url);
+  if (googlePhoto && !hasCustomPhoto && user.photo_url !== googlePhoto) {
+    profileUpdates.photo_url = googlePhoto;
+  }
+
+  let updated = false;
+  if (Object.keys(profileUpdates).length > 0) {
+    await UserModel.updateProfile(user.id, profileUpdates);
+    updated = true;
+  }
+
+  if (!user.is_verified && profile.email_verified) {
+    await UserModel.setVerified(user.id, true);
+    updated = true;
+  }
+
+  if (updated) {
+    user = await UserModel.findById(user.id, true);
+  }
+
+  return { user, disabled: false };
+}
+
 const authController = {
+  syncGoogleUser,
   async register(req, res, next) {
     try {
       const { email, password, name, phone } = req.body;
@@ -76,6 +170,9 @@ const authController = {
       if (!user) {
         return res.status(401).json({ error: 'Email atau password salah' });
       }
+      if (user.deleted_at) {
+        return res.status(403).json({ error: 'Akun ini telah dinonaktifkan oleh admin' });
+      }
 
       const match = await bcrypt.compare(password, user.password_hash);
       if (!match) {
@@ -86,16 +183,7 @@ const authController = {
 
       res.json({
         message: 'Login berhasil',
-        user: {
-          id: user.id,
-          email: user.email,
-          role: user.role,
-          name: user.name,
-          phone: user.phone,
-          photo_url: user.photo_url,
-          is_verified: Boolean(user.is_verified),
-          is_approved: Boolean(user.is_approved),
-        },
+        user: serializeAuthUser(user),
       });
     } catch (err) {
       next(err);
@@ -155,23 +243,10 @@ const authController = {
         return res.redirect(`${process.env.CLIENT_URL}/login?error=google`);
       }
 
-      const email = profile.email.toLowerCase().trim();
-      stage = 'mencari akun lokal';
-      let user = await UserModel.findByEmail(email);
-      if (!user) {
-        stage = 'membuat akun pencari';
-        const password_hash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
-        const userId = await UserModel.create({
-          email,
-          password_hash,
-          role: 'pencari',
-          name: profile.name || null,
-          // Google profile URLs can exceed users.photo_url VARCHAR(500).
-          photo_url: profile.picture?.length <= 500 ? profile.picture : null,
-          is_verified: true,
-          is_approved: false,
-        });
-        user = await UserModel.findById(userId, true);
+      stage = 'menyinkronkan akun lokal';
+      const { user, disabled } = await syncGoogleUser(profile);
+      if (disabled) {
+        return res.redirect(`${process.env.CLIENT_URL}/login?error=account-disabled`);
       }
 
       stage = 'membuat sesi login';
@@ -280,12 +355,14 @@ const authController = {
 
       const decoded = jwt.verify(token, process.env.JWT_REFRESH_SECRET);
       const user = await UserModel.findById(decoded.id);
-      if (!user) {
-        return res.status(401).json({ error: 'Pengguna tidak valid' });
+      if (!user || user.deleted_at) {
+        res.clearCookie('accessToken', authCookieOptions);
+        res.clearCookie('refreshToken', refreshCookieOptions);
+        return res.status(401).json({ error: 'Akun tidak aktif atau telah dinonaktifkan' });
       }
 
       const newAccessToken = jwt.sign(
-        { id: user.id, email: user.email, role: user.role },
+        { id: user.id, email: user.email, role: getEffectiveRole(user) },
         process.env.JWT_SECRET,
         { expiresIn: '7d' }
       );
@@ -311,7 +388,29 @@ const authController = {
       if (!user) {
         return res.status(404).json({ error: 'Pengguna tidak ditemukan' });
       }
-      res.json({ user });
+      if (user.deleted_at) {
+        return res.status(403).json({ error: 'Akun ini telah dinonaktifkan oleh admin' });
+      }
+      const serialized = serializeAuthUser(user);
+      // Keep cookie JWT role in sync whenever admin approves or updates owner status
+      const rawCookie = req.headers.cookie
+        ?.split(';')
+        .map((c) => c.trim())
+        .find((c) => c.startsWith('accessToken='));
+      if (rawCookie) {
+        try {
+          const decoded = jwt.verify(
+            rawCookie.substring('accessToken='.length),
+            process.env.JWT_SECRET
+          );
+          if (decoded.role !== serialized.role) {
+            createSession(res, user);
+          }
+        } catch {
+          // ignore cookie refresh if header bearer auth is used
+        }
+      }
+      res.json({ user: serialized });
     } catch (err) {
       next(err);
     }
@@ -331,7 +430,7 @@ const authController = {
 
       res.json({
         message: 'Profil berhasil diperbarui',
-        user: updatedUser,
+        user: serializeAuthUser(updatedUser),
       });
     } catch (err) {
       next(err);
@@ -340,12 +439,26 @@ const authController = {
 
   async becomePartner(req, res, next) {
     try {
+      const existing = await UserModel.findById(req.user.id);
+      if (!existing) {
+        return res.status(404).json({ error: 'Pengguna tidak ditemukan' });
+      }
+      if (existing.role === 'pemilik' && !existing.is_approved) {
+        return res.status(400).json({
+          error: 'Pengajuan mitra pemilik Anda sedang menunggu persetujuan admin.',
+        });
+      }
+
       const changed = await UserModel.becomePartner(req.user.id);
       if (!changed) {
         return res.status(400).json({ error: 'Akun ini tidak dapat didaftarkan sebagai mitra.' });
       }
       const user = await UserModel.findById(req.user.id);
-      res.json({ message: 'Pendaftaran mitra dikirim. Menunggu persetujuan admin.', user });
+      res.json({
+        message:
+          'Pengajuan menjadi pemilik kos telah dikirim. Peran Anda tetap sebagai pencari kos hingga disetujui oleh admin.',
+        user: serializeAuthUser(user),
+      });
     } catch (err) {
       next(err);
     }

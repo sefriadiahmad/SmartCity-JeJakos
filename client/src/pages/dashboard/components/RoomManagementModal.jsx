@@ -1,17 +1,22 @@
-import { useState, useEffect, useCallback } from 'react';
-import { FiCheck, FiX } from 'react-icons/fi';
+import { useState, useEffect } from 'react';
+import { FiCheck, FiX, FiPlus, FiLayers, FiEdit2, FiTrash2 } from 'react-icons/fi';
+import AnimatedModal from '../../../components/common/AnimatedModal';
 import api from '../../../services/api';
 import { formatCurrency } from '../../../utils/formatCurrency';
 import { getPhotoUrl } from '../../../utils/imageUrl';
 
-export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdated }) {
+function RoomManagementContent({ kos, onClose, onRoomsUpdated }) {
   const [rooms, setRooms] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [editingRoom, setEditingRoom] = useState(null);
+  const [confirmDeleteRoom, setConfirmDeleteRoom] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
+  const [brokenImages, setBrokenImages] = useState({});
 
-  // Form states
   const [formData, setFormData] = useState({
     room_number: '',
     price: '',
@@ -24,31 +29,17 @@ export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdat
   const [formSubmitting, setFormSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
 
-  const kosId = kos?.id;
-
-  const refreshRooms = useCallback(async () => {
-    if (!kosId) return;
-    setLoading(true);
-    setError('');
-    try {
-      const res = await api.get(`/kos/${kosId}/rooms`);
-      setRooms(res.data?.rooms || []);
-    } catch (err) {
-      setError(err.response?.data?.error || 'Gagal memuat daftar kamar');
-    } finally {
-      setLoading(false);
-    }
-  }, [kosId]);
+  const kosId = kos.id;
 
   useEffect(() => {
     let active = true;
     async function load() {
-      if (!kosId) return;
-      setLoading(true);
-      setError('');
       try {
         const res = await api.get(`/kos/${kosId}/rooms`);
-        if (active) setRooms(res.data?.rooms || []);
+        if (active) {
+          setRooms(res.data?.rooms || []);
+          setError('');
+        }
       } catch (err) {
         if (active) setError(err.response?.data?.error || 'Gagal memuat daftar kamar');
       } finally {
@@ -59,9 +50,20 @@ export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdat
     return () => {
       active = false;
     };
-  }, [kosId]);
+  }, [kosId, refreshTick]);
 
-  if (!isOpen || !kos) return null;
+  useEffect(() => {
+    return () => {
+      if (photoPreview && photoPreview.startsWith('blob:')) {
+        URL.revokeObjectURL(photoPreview);
+      }
+    };
+  }, [photoPreview]);
+
+  const triggerRefresh = () => {
+    setLoading(true);
+    setRefreshTick((n) => n + 1);
+  };
 
   const handleOpenAddForm = () => {
     setEditingRoom(null);
@@ -110,27 +112,30 @@ export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdat
   };
 
   const handleToggleAvailability = async (room) => {
+    setActionError('');
     try {
       await api.put(`/kos/${kos.id}/rooms/${room.id}`, {
         is_available: !room.is_available,
       });
-      refreshRooms();
+      triggerRefresh();
       if (onRoomsUpdated) onRoomsUpdated();
     } catch (err) {
-      alert(err.response?.data?.error || 'Gagal mengubah status kamar');
+      setActionError(err.response?.data?.error || 'Gagal mengubah status kamar');
     }
   };
 
   const handleDeleteRoom = async (room) => {
-    if (!window.confirm(`Yakin ingin menghapus kamar ${room.room_number || `#${room.id}`}?`)) {
-      return;
-    }
+    setDeletingId(room.id);
+    setActionError('');
     try {
       await api.delete(`/kos/${kos.id}/rooms/${room.id}`);
-      refreshRooms();
+      setConfirmDeleteRoom(null);
+      triggerRefresh();
       if (onRoomsUpdated) onRoomsUpdated();
     } catch (err) {
-      alert(err.response?.data?.error || 'Gagal menghapus kamar');
+      setActionError(err.response?.data?.error || 'Gagal menghapus kamar');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -166,7 +171,7 @@ export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdat
       }
 
       handleCloseForm();
-      refreshRooms();
+      triggerRefresh();
       if (onRoomsUpdated) onRoomsUpdated();
     } catch (err) {
       const msg =
@@ -179,288 +184,367 @@ export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdat
     }
   };
 
+  const availableCount = rooms.filter((r) => r.is_available).length;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl max-h-[90vh] flex flex-col my-auto border border-slate-100">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              Kelola Kamar — {kos.name}
-            </h2>
-            <p className="text-xs text-slate-500">
-              Total {rooms.length} kamar terdaftar ({rooms.filter((r) => r.is_available).length} tersedia)
-            </p>
+    <div className="space-y-4 text-left">
+      {/* Live stats strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--jk-sage-200)] bg-[var(--jk-sage-50)] px-4 py-2.5 text-xs">
+        <span className="jk-tabular font-semibold text-[var(--jk-sage-900)]">
+          Total {rooms.length} kamar terdaftar ({availableCount} tersedia)
+        </span>
+        {!showForm && (
+          <button
+            type="button"
+            onClick={handleOpenAddForm}
+            className="jk-btn-primary inline-flex min-h-10 items-center gap-1.5 px-3.5 text-xs font-bold"
+          >
+            <FiPlus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Tambah Kamar</span>
+          </button>
+        )}
+      </div>
+
+      {(error || actionError) && (
+        <div
+          role="alert"
+          className="rounded-[12px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] p-3 text-xs font-semibold text-[var(--jk-danger-text)]"
+        >
+          {error || actionError}
+        </div>
+      )}
+
+      {/* Inline delete confirmation */}
+      {confirmDeleteRoom && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[var(--jk-danger-fill)]/40 bg-[var(--jk-danger-bg)] p-3.5 text-xs text-[var(--jk-danger-text)]">
+          <p className="font-semibold">
+            Hapus kamar{' '}
+            <strong>{confirmDeleteRoom.room_number || `#${confirmDeleteRoom.id}`}</strong>? Tindakan
+            ini tidak dapat dibatalkan.
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={deletingId === confirmDeleteRoom.id}
+              onClick={() => handleDeleteRoom(confirmDeleteRoom)}
+              className="min-h-9 rounded-[8px] bg-[var(--jk-danger-fill)] px-3 font-bold text-white hover:opacity-90 disabled:opacity-50"
+            >
+              {deletingId === confirmDeleteRoom.id ? 'Menghapus...' : 'Ya, Hapus'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteRoom(null)}
+              className="jk-btn-outline min-h-9 px-3 font-semibold"
+            >
+              Batal
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tutup"
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
-          >
-            <FiX className="w-4 h-4" />
-          </button>
         </div>
+      )}
 
-        {/* Content */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-4">
-          {error && (
-            <div className="p-3 text-xs bg-red-50 text-red-700 border border-red-200 rounded-xl">
-              {error}
+      {/* Sub-view: Form Tambah/Edit Kamar */}
+      {showForm && (
+        <form
+          onSubmit={handleFormSubmit}
+          className="space-y-4 rounded-[14px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-100)] p-4"
+        >
+          <div className="flex items-center justify-between border-b border-[var(--jk-cream-300)] pb-2.5">
+            <h3 className="text-sm font-bold text-[var(--jk-ink)]">
+              {editingRoom ? 'Edit Kamar' : 'Tambah Kamar Baru'}
+            </h3>
+            <button
+              type="button"
+              onClick={handleCloseForm}
+              className="min-h-9 rounded-[8px] px-2.5 text-xs font-semibold text-[var(--jk-muted)] hover:bg-[var(--jk-cream-200)] hover:text-[var(--jk-ink)]"
+            >
+              Kembali ke Daftar
+            </button>
+          </div>
+
+          {formError && (
+            <div
+              role="alert"
+              className="rounded-[10px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] p-2.5 text-xs font-semibold text-[var(--jk-danger-text)]"
+            >
+              {formError}
             </div>
           )}
 
-          {showForm ? (
-            /* Sub-view: Form Tambah/Edit Kamar */
-            <form onSubmit={handleFormSubmit} className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                <h3 className="text-sm font-bold text-slate-900">
-                  {editingRoom ? 'Edit Kamar' : 'Tambah Kamar Baru'}
-                </h3>
-                <button
-                  type="button"
-                  onClick={handleCloseForm}
-                  className="text-xs text-slate-500 hover:text-slate-800"
-                >
-                  Kembali ke Daftar
-                </button>
-              </div>
-
-              {formError && (
-                <div className="p-2.5 text-xs bg-red-50 text-red-700 border border-red-200 rounded-lg">
-                  {formError}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nomor / Nama Kamar
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.room_number}
-                    onChange={(e) => setFormData({ ...formData, room_number: e.target.value })}
-                    placeholder="Contoh: Kamar 101, VIP A, Melati 1"
-                    className="w-full px-3 py-2 text-sm bg-white rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-600"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Harga Sewa (Rp) <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    step="1000"
-                    value={formData.price}
-                    onChange={(e) => setFormData({ ...formData, price: e.target.value })}
-                    placeholder="Contoh: 650000"
-                    className="w-full px-3 py-2 text-sm bg-white rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-600 font-mono"
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Periode Bayar
-                  </label>
-                  <select
-                    value={formData.pay_period}
-                    onChange={(e) => setFormData({ ...formData, pay_period: e.target.value })}
-                    className="w-full px-3 py-2 text-sm bg-white rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-600"
-                  >
-                    <option value="bulanan">Bulanan</option>
-                    <option value="tahunan">Tahunan</option>
-                  </select>
-                </div>
-
-                <div className="flex items-center pt-6">
-                  <label className="flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-700">
-                    <input
-                      type="checkbox"
-                      checked={formData.is_available}
-                      onChange={(e) => setFormData({ ...formData, is_available: e.target.checked })}
-                      className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
-                    />
-                    <span>Kamar Tersedia untuk Disewa</span>
-                  </label>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Deskripsi / Fasilitas Kamar
-                </label>
-                <textarea
-                  rows={2}
-                  value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  placeholder="Kamar 3x3 meter, ventilasi baik, kasur busa + lemari baju..."
-                  className="w-full px-3 py-2 text-sm bg-white rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-600"
-                />
-              </div>
-
-              {/* Upload Foto Kamar */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Foto Kamar (Opsional)
-                </label>
-                <div className="flex items-center gap-4">
-                  {photoPreview && (
-                    <img
-                      src={photoPreview}
-                      alt="Preview"
-                      className="w-16 h-16 rounded-xl object-cover border border-slate-200"
-                    />
-                  )}
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    onChange={handleFileChange}
-                    className="text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100"
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={handleCloseForm}
-                  className="px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-200 rounded-lg transition"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={formSubmitting}
-                  className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition shadow-xs disabled:opacity-50"
-                >
-                  {formSubmitting ? 'Menyimpan...' : editingRoom ? 'Simpan Perubahan' : 'Tambah Kamar'}
-                </button>
-              </div>
-            </form>
-          ) : (
-            /* Button Tambah Kamar */
-            <div className="flex justify-between items-center">
-              <span className="text-xs font-medium text-slate-600">
-                Kelola status ketersediaan dan harga sewa kamar
-              </span>
-              <button
-                type="button"
-                onClick={handleOpenAddForm}
-                className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition flex items-center gap-1.5 shadow-xs"
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="room-form-number"
+                className="mb-1.5 block text-xs font-bold text-[var(--jk-ink)]"
               >
-                <span>+</span>
-                <span>Tambah Kamar</span>
-              </button>
+                Nomor / Nama Kamar
+              </label>
+              <input
+                id="room-form-number"
+                type="text"
+                value={formData.room_number}
+                onChange={(e) => setFormData({ ...formData, room_number: e.target.value })}
+                placeholder="Contoh: Kamar 101, VIP A, Melati 1"
+                className="min-h-11 w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3.5 py-2 text-sm text-[var(--jk-ink)] placeholder:text-[var(--jk-muted)] focus:border-[var(--jk-sage-600)]"
+              />
             </div>
-          )}
 
-          {/* List Kamar */}
-          {loading ? (
-            <div className="py-12 flex justify-center">
-              <div className="animate-spin rounded-full h-6 w-6 border-2 border-emerald-600 border-t-transparent" />
+            <div>
+              <label
+                htmlFor="room-form-price"
+                className="mb-1.5 block text-xs font-bold text-[var(--jk-ink)]"
+              >
+                Harga Sewa (Rp){' '}
+                <span className="text-[var(--jk-danger-text)]" aria-hidden="true">
+                  *
+                </span>
+              </label>
+              <input
+                id="room-form-price"
+                type="number"
+                step="1000"
+                value={formData.price}
+                onChange={(e) => setFormData({ ...formData, price: e.target.value })}
+                placeholder="Contoh: 650000"
+                className="jk-tabular min-h-11 w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3.5 py-2 font-mono text-sm text-[var(--jk-ink)] placeholder:text-[var(--jk-muted)] focus:border-[var(--jk-sage-600)]"
+                required
+              />
             </div>
-          ) : rooms.length === 0 ? (
-            <div className="py-12 text-center text-slate-500 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
-              <p className="text-sm font-medium">Belum ada kamar yang didaftarkan</p>
-              <p className="text-xs text-slate-400 mt-1">
-                Klik tombol "Tambah Kamar" di atas untuk menambahkan kamar pertama.
-              </p>
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden bg-white">
-              {rooms.map((room) => {
-                const photoSrc = room.photos?.[0]?.photo_url
-                  ? getPhotoUrl(room.photos[0].photo_url)
-                  : null;
+          </div>
 
-                return (
-                  <div
-                    key={room.id}
-                    className="p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 hover:bg-slate-50/60 transition"
-                  >
-                    <div className="flex items-center gap-3">
-                      {photoSrc ? (
-                        <img
-                          src={photoSrc}
-                          alt={room.room_number || 'Kamar'}
-                          className="w-14 h-14 rounded-xl object-cover border border-slate-200 shrink-0"
-                        />
-                      ) : (
-                        <div className="w-14 h-14 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center text-xs font-medium border border-slate-200 shrink-0">
-                          Tanpa Foto
-                        </div>
-                      )}
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h4 className="text-sm font-bold text-slate-900">
-                            {room.room_number || `Kamar #${room.id}`}
-                          </h4>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleAvailability(room)}
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border transition cursor-pointer inline-flex items-center gap-1 ${
-                              room.is_available
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                                : 'bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200'
-                            }`}
-                            title="Klik untuk ubah ketersediaan"
-                          >
-                            {room.is_available ? <><FiCheck className="w-3 h-3" /> Tersedia</> : <><FiX className="w-3 h-3" /> Terisi</>}
-                          </button>
-                        </div>
-                        <p className="text-xs font-semibold text-emerald-700 mt-0.5">
-                          {formatCurrency(room.price)}
-                          <span className="text-[11px] font-normal text-slate-500">
-                            /{room.pay_period}
-                          </span>
-                        </p>
-                        {room.description && (
-                          <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">
-                            {room.description}
-                          </p>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="room-form-period"
+                className="mb-1.5 block text-xs font-bold text-[var(--jk-ink)]"
+              >
+                Periode Bayar
+              </label>
+              <select
+                id="room-form-period"
+                value={formData.pay_period}
+                onChange={(e) => setFormData({ ...formData, pay_period: e.target.value })}
+                className="min-h-11 w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3.5 py-2 text-sm text-[var(--jk-ink)] focus:border-[var(--jk-sage-600)]"
+              >
+                <option value="bulanan">Bulanan</option>
+                <option value="tahunan">Tahunan</option>
+              </select>
+            </div>
+
+            <div className="flex items-center sm:pt-6">
+              <label className="flex min-h-10 cursor-pointer items-center gap-2 text-xs font-semibold text-[var(--jk-ink)]">
+                <input
+                  type="checkbox"
+                  checked={formData.is_available}
+                  onChange={(e) => setFormData({ ...formData, is_available: e.target.checked })}
+                  className="h-4 w-4 rounded accent-[var(--jk-sage-600)]"
+                />
+                <span>Kamar Tersedia untuk Disewa</span>
+              </label>
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="room-form-desc"
+              className="mb-1.5 block text-xs font-bold text-[var(--jk-ink)]"
+            >
+              Deskripsi / Fasilitas Kamar
+            </label>
+            <textarea
+              id="room-form-desc"
+              rows={2}
+              value={formData.description}
+              onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+              placeholder="Kamar 3x3 meter, ventilasi baik, kasur busa + lemari baju..."
+              className="w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3.5 py-2 text-sm text-[var(--jk-ink)] placeholder:text-[var(--jk-muted)] focus:border-[var(--jk-sage-600)]"
+            />
+          </div>
+
+          {/* Upload Foto Kamar */}
+          <div>
+            <label
+              htmlFor="room-form-photo"
+              className="mb-1.5 block text-xs font-bold text-[var(--jk-ink)]"
+            >
+              Foto Kamar (Opsional)
+            </label>
+            <div className="flex flex-wrap items-center gap-4">
+              {photoPreview && (
+                <img
+                  src={photoPreview}
+                  alt="Pratinjau foto kamar"
+                  className="h-16 w-16 rounded-[10px] border border-[var(--jk-cream-300)] object-cover"
+                />
+              )}
+              <input
+                id="room-form-photo"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleFileChange}
+                className="text-xs text-[var(--jk-muted)] file:mr-3 file:min-h-10 file:cursor-pointer file:rounded-[10px] file:border file:border-[var(--jk-sage-border)] file:bg-[var(--jk-sage-100)] file:px-3.5 file:py-1.5 file:text-xs file:font-bold file:text-[var(--jk-sage-700)] hover:file:bg-[var(--jk-sage-200)]"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={handleCloseForm}
+              className="jk-btn-outline min-h-10 px-4 text-xs font-bold"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={formSubmitting}
+              className="jk-btn-primary min-h-10 px-4 text-xs font-bold disabled:opacity-50"
+            >
+              {formSubmitting ? 'Menyimpan...' : editingRoom ? 'Simpan Perubahan' : 'Tambah Kamar'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* List Kamar */}
+      {loading ? (
+        <div className="space-y-2.5" aria-busy="true">
+          {[1, 2].map((i) => (
+            <div
+              key={i}
+              aria-hidden="true"
+              className="h-20 animate-pulse rounded-[14px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)]"
+            />
+          ))}
+        </div>
+      ) : rooms.length === 0 ? (
+        <div className="rounded-[14px] border border-dashed border-[var(--jk-cream-border)] bg-[var(--jk-cream-100)] py-10 text-center">
+          <p className="text-sm font-bold text-[var(--jk-ink)]">Belum ada kamar yang didaftarkan</p>
+          <p className="mt-1 text-xs text-[var(--jk-muted)]">
+            Klik tombol &ldquo;Tambah Kamar&rdquo; di atas untuk menambahkan unit kamar pertama.
+          </p>
+        </div>
+      ) : (
+        <div className="divide-y divide-[var(--jk-cream-300)] overflow-hidden rounded-[14px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)]">
+          {rooms.map((room) => {
+            const rawUrl = room.photos?.[0]?.photo_url;
+            const photoSrc = rawUrl && !brokenImages[room.id] ? getPhotoUrl(rawUrl) : null;
+
+            return (
+              <div
+                key={room.id}
+                className="flex flex-col justify-between gap-3 p-4 transition hover:bg-[var(--jk-cream-50)] sm:flex-row sm:items-center"
+              >
+                <div className="flex w-full min-w-0 items-center gap-3 sm:w-auto sm:flex-1">
+                  {photoSrc ? (
+                    <img
+                      src={photoSrc}
+                      alt={room.room_number || 'Foto kamar'}
+                      onError={() => setBrokenImages((prev) => ({ ...prev, [room.id]: true }))}
+                      className="h-14 w-14 shrink-0 rounded-[10px] border border-[var(--jk-cream-300)] object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-[10px] border border-[var(--jk-sage-200)] bg-[var(--jk-sage-100)] text-[var(--jk-sage-700)]">
+                      <FiLayers className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="text-sm font-bold text-[var(--jk-ink)]">
+                        {room.room_number || `Kamar #${room.id}`}
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleAvailability(room)}
+                        className={`inline-flex min-h-7 items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition ${
+                          room.is_available
+                            ? 'border-[var(--jk-sage-border)] bg-[var(--jk-success-bg)] text-[var(--jk-success-text)] hover:bg-[var(--jk-sage-200)]'
+                            : 'border-[var(--jk-cream-border)] bg-[var(--jk-cream-200)] text-[var(--jk-muted)] hover:bg-[var(--jk-cream-300)]'
+                        }`}
+                        title="Klik untuk ubah ketersediaan"
+                      >
+                        {room.is_available ? (
+                          <>
+                            <FiCheck className="h-3 w-3" aria-hidden="true" />
+                            <span>Tersedia</span>
+                          </>
+                        ) : (
+                          <>
+                            <FiX className="h-3 w-3" aria-hidden="true" />
+                            <span>Terisi</span>
+                          </>
                         )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenEditForm(room)}
-                        className="px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteRoom(room)}
-                        className="px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50 rounded-lg transition"
-                      >
-                        Hapus
                       </button>
                     </div>
+                    <p className="jk-tabular mt-0.5 text-xs font-bold text-[var(--jk-wood-500)]">
+                      {formatCurrency(room.price)}
+                      <span className="font-normal text-[var(--jk-muted)]">
+                        {' '}
+                        / {room.pay_period}
+                      </span>
+                    </p>
+                    {room.description && (
+                      <p className="mt-0.5 line-clamp-1 text-xs text-[var(--jk-muted)]">
+                        {room.description}
+                      </p>
+                    )}
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+                </div>
 
-        {/* Footer */}
-        <div className="px-6 py-3 border-t border-slate-100 flex justify-end">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
-          >
-            Tutup
-          </button>
+                <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-center">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenEditForm(room)}
+                    className="jk-btn-outline inline-flex min-h-9 items-center gap-1.5 px-3 text-xs font-bold"
+                  >
+                    <FiEdit2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteRoom(room)}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-[10px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] px-3 text-xs font-bold text-[var(--jk-danger-text)] hover:opacity-90"
+                  >
+                    <FiTrash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Hapus</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
+      )}
+
+      {/* Footer */}
+      <div className="flex justify-end border-t border-[var(--jk-cream-300)] pt-4">
+        <button
+          type="button"
+          onClick={onClose}
+          className="jk-btn-outline min-h-11 px-5 text-xs font-bold"
+        >
+          Tutup
+        </button>
       </div>
     </div>
+  );
+}
+
+export default function RoomManagementModal({ isOpen, onClose, kos, onRoomsUpdated }) {
+  return (
+    <AnimatedModal
+      isOpen={Boolean(isOpen && kos)}
+      onClose={onClose}
+      title="Kelola Unit Kamar"
+      subtitle={kos ? kos.name : ''}
+      maxWidthClass="max-w-3xl"
+    >
+      {kos && (
+        <RoomManagementContent
+          key={kos.id}
+          kos={kos}
+          onClose={onClose}
+          onRoomsUpdated={onRoomsUpdated}
+        />
+      )}
+    </AnimatedModal>
   );
 }

@@ -1,8 +1,9 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { MapContainer, TileLayer, Marker, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { FiMapPin, FiCrosshair, FiX, FiLayers, FiCamera, FiCheckCircle } from 'react-icons/fi';
+import { FiMapPin, FiCrosshair, FiLayers, FiCamera, FiCheckCircle } from 'react-icons/fi';
+import AnimatedModal from '../../../components/common/AnimatedModal';
 import api from '../../../services/api';
 
 const JAMBI_DISTRICTS = [
@@ -21,13 +22,16 @@ const JAMBI_DISTRICTS = [
 ];
 
 const PRESET_COORDS = [
-  { label: 'UNJA Mendalo', lat: -1.6140, lng: 103.5200 },
+  { label: 'UNJA Mendalo', lat: -1.614, lng: 103.52 },
   { label: 'UIN STS', lat: -1.6065, lng: 103.5095 },
-  { label: 'UNBARI', lat: -1.6045, lng: 103.5930 },
-  { label: 'WTC Pasar', lat: -1.5920, lng: 103.6180 },
+  { label: 'UNBARI', lat: -1.6045, lng: 103.593 },
+  { label: 'WTC Pasar', lat: -1.592, lng: 103.618 },
 ];
 
-// Map helper: click to set location
+const PIN_SVG_HTML = renderToStaticMarkup(
+  <FiMapPin style={{ width: 17, height: 17, color: '#FBF7F0', strokeWidth: 2.5 }} />
+);
+
 function MapClickHandler({ onLocationSelect }) {
   useMapEvents({
     click(e) {
@@ -40,27 +44,44 @@ function MapClickHandler({ onLocationSelect }) {
   return null;
 }
 
-// Map helper: draggable marker
+function MapSizeInvalidator() {
+  const map = useMap();
+  useEffect(() => {
+    map.invalidateSize();
+    const timer = window.setTimeout(() => {
+      map.invalidateSize();
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [map]);
+  return null;
+}
+
 function DraggableMarker({ lat, lng, onDragEnd }) {
   const markerRef = useRef(null);
 
-  const pinSvg = renderToStaticMarkup(<FiMapPin style={{ width: 18, height: 18, color: 'white', strokeWidth: 2.5 }} />);
-  const pinIcon = L.divIcon({
-    className: '',
-    html: `<div style="display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;background:#059669;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,0.3)">${pinSvg}</div>`,
-    iconSize: [32, 32],
-    iconAnchor: [16, 32],
-  });
+  const pinIcon = useMemo(
+    () =>
+      L.divIcon({
+        className: '',
+        html: `<div style="display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;background:#7E4F29;border:3px solid #FBF7F0;box-shadow:0 4px 12px rgba(46,34,24,0.32)">${PIN_SVG_HTML}</div>`,
+        iconSize: [34, 34],
+        iconAnchor: [17, 34],
+      }),
+    []
+  );
 
-  const eventHandlers = {
-    dragend() {
-      const marker = markerRef.current;
-      if (marker) {
-        const pos = marker.getLatLng();
-        onDragEnd(Number(pos.lat.toFixed(6)), Number(pos.lng.toFixed(6)));
-      }
-    },
-  };
+  const eventHandlers = useMemo(
+    () => ({
+      dragend() {
+        const marker = markerRef.current;
+        if (marker) {
+          const pos = marker.getLatLng();
+          onDragEnd(Number(pos.lat.toFixed(6)), Number(pos.lng.toFixed(6)));
+        }
+      },
+    }),
+    [onDragEnd]
+  );
 
   return (
     <Marker
@@ -73,14 +94,13 @@ function DraggableMarker({ lat, lng, onDragEnd }) {
   );
 }
 
-// Map helper: fly to new coords when they change
 function FlyToUpdater({ lat, lng }) {
   const map = useMap();
   const prevRef = useRef({ lat, lng });
 
   useEffect(() => {
     if (lat && lng && (lat !== prevRef.current.lat || lng !== prevRef.current.lng)) {
-      map.flyTo([lat, lng], Math.max(map.getZoom(), 15), { duration: 0.8 });
+      map.flyTo([lat, lng], Math.max(map.getZoom(), 15), { duration: 0.7 });
       prevRef.current = { lat, lng };
     }
   }, [lat, lng, map]);
@@ -88,9 +108,7 @@ function FlyToUpdater({ lat, lng }) {
   return null;
 }
 
-export default function KosFormModal({ isOpen, onClose, onSuccess, initialData = null }) {
-  const isEdit = Boolean(initialData?.id);
-
+function KosFormContent({ initialData, isEdit, onClose, onSuccess }) {
   const initialFacIds = initialData?.facilities
     ? initialData.facilities.map((f) => (typeof f === 'object' ? f.id : f))
     : [];
@@ -100,8 +118,8 @@ export default function KosFormModal({ isOpen, onClose, onSuccess, initialData =
     type: initialData?.type || 'campur',
     district: initialData?.district || 'Jambi Luar Kota',
     address: initialData?.address || '',
-    latitude: initialData?.latitude !== undefined ? initialData.latitude : -1.6140,
-    longitude: initialData?.longitude !== undefined ? initialData.longitude : 103.5200,
+    latitude: initialData?.latitude !== undefined ? initialData.latitude : -1.614,
+    longitude: initialData?.longitude !== undefined ? initialData.longitude : 103.52,
     description: initialData?.description || '',
     status: initialData?.status || 'active',
     facility_ids: initialFacIds,
@@ -111,13 +129,14 @@ export default function KosFormModal({ isOpen, onClose, onSuccess, initialData =
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [geoLoading, setGeoLoading] = useState(false);
-  const [createdKos, setCreatedKos] = useState(null); // post-creation success step
+  const [createdKos, setCreatedKos] = useState(null);
 
   useEffect(() => {
+    let active = true;
     async function fetchFacilities() {
       try {
         const res = await api.get('/kos/facilities');
-        if (res.data?.facilities) {
+        if (active && res.data?.facilities) {
           setAvailableFacilities(res.data.facilities);
         }
       } catch (err) {
@@ -125,9 +144,10 @@ export default function KosFormModal({ isOpen, onClose, onSuccess, initialData =
       }
     }
     fetchFacilities();
+    return () => {
+      active = false;
+    };
   }, []);
-
-  if (!isOpen) return null;
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -215,340 +235,402 @@ export default function KosFormModal({ isOpen, onClose, onSuccess, initialData =
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col my-auto border border-slate-100">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              {isEdit ? 'Edit Properti Kos' : 'Tambah Kos Baru'}
-            </h2>
-            <p className="text-xs text-slate-500">
-              Isi data detail kos Anda untuk dipublikasikan di JeJakos
-            </p>
+  if (createdKos) {
+    return (
+      <div className="space-y-6 py-4 text-center">
+        <div className="space-y-2">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] text-[var(--jk-sage-700)]">
+            <FiCheckCircle className="h-9 w-9" aria-hidden="true" />
           </div>
+          <h3 className="jk-display text-xl font-semibold text-[var(--jk-ink)]">
+            Kos Berhasil Didaftarkan
+          </h3>
+          <p className="mx-auto max-w-sm text-xs leading-relaxed text-[var(--jk-muted)]">
+            Properti <strong className="text-[var(--jk-ink)]">&ldquo;{createdKos.name}&rdquo;</strong>{' '}
+            telah terdaftar. Langkah selanjutnya, tambahkan unit kamar dan foto agar kos Anda siap
+            ditemukan pencari kos.
+          </p>
+        </div>
+
+        <div className="mx-auto grid max-w-md grid-cols-1 gap-3 sm:grid-cols-2">
           <button
             type="button"
-            onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
+            onClick={() => {
+              onClose();
+              window.setTimeout(() => {
+                if (typeof window.__jejakos_openRooms === 'function') {
+                  window.__jejakos_openRooms(createdKos);
+                }
+              }, 120);
+            }}
+            className="jk-btn-primary flex min-h-11 items-center justify-center gap-2 px-4 text-xs font-bold"
           >
-            <FiX className="h-5 w-5" />
+            <FiLayers className="h-4 w-4" aria-hidden="true" />
+            <span>Tambah Kamar Sekarang</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              window.setTimeout(() => {
+                if (typeof window.__jejakos_openPhotos === 'function') {
+                  window.__jejakos_openPhotos(createdKos);
+                }
+              }, 120);
+            }}
+            className="jk-btn-outline flex min-h-11 items-center justify-center gap-2 px-4 text-xs font-bold"
+          >
+            <FiCamera className="h-4 w-4" aria-hidden="true" />
+            <span>Unggah Foto Kos</span>
           </button>
         </div>
 
-        {/* Post-creation success step */}
-        {createdKos ? (
-          <div className="flex-1 overflow-y-auto p-6 space-y-6 text-center">
-            <div className="py-4">
-              <FiCheckCircle className="h-16 w-16 mx-auto text-emerald-500" />
-              <h3 className="text-lg font-bold text-slate-900 mt-4">Kos Berhasil Didaftarkan!</h3>
-              <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                Properti <strong>"{createdKos.name}"</strong> telah terdaftar. Langkah selanjutnya, tambahkan unit kamar dan foto agar kos Anda siap dipublikasikan.
-              </p>
-            </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="min-h-10 px-3 text-xs font-semibold text-[var(--jk-muted)] underline underline-offset-4 hover:text-[var(--jk-ink)]"
+        >
+          Lewati, tambahkan nanti
+        </button>
+      </div>
+    );
+  }
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-md mx-auto">
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  // Defer to let parent re-render, then open rooms modal
-                  setTimeout(() => {
-                    if (typeof window.__jejakos_openRooms === 'function') {
-                      window.__jejakos_openRooms(createdKos);
-                    }
-                  }, 100);
-                }}
-                className="flex items-center justify-center gap-2 px-4 py-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition shadow-sm"
-              >
-                <FiLayers className="h-4 w-4" />
-                Tambah Kamar Sekarang
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  setTimeout(() => {
-                    if (typeof window.__jejakos_openPhotos === 'function') {
-                      window.__jejakos_openPhotos(createdKos);
-                    }
-                  }, 100);
-                }}
-                className="flex items-center justify-center gap-2 px-4 py-3 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl transition border border-slate-200"
-              >
-                <FiCamera className="h-4 w-4" />
-                Upload Foto Kos
-              </button>
-            </div>
+  return (
+    <form onSubmit={handleSubmit} className="space-y-5 text-left">
+      {error && (
+        <div
+          role="alert"
+          className="rounded-[12px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] p-3 text-xs font-semibold text-[var(--jk-danger-text)]"
+        >
+          {error}
+        </div>
+      )}
 
+      {/* Nama Kos */}
+      <div>
+        <label
+          htmlFor="kos-form-name"
+          className="mb-1.5 block text-xs font-bold text-[var(--jk-ink)]"
+        >
+          Nama Kos{' '}
+          <span className="text-[var(--jk-danger-text)]" aria-hidden="true">
+            *
+          </span>
+        </label>
+        <input
+          id="kos-form-name"
+          type="text"
+          name="name"
+          value={formData.name}
+          onChange={handleChange}
+          placeholder="Contoh: Kos Putri Melati UNJA"
+          className="min-h-11 w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-100)] px-3.5 py-2 text-sm text-[var(--jk-ink)] placeholder:text-[var(--jk-muted)] focus:border-[var(--jk-sage-600)]"
+          required
+        />
+      </div>
+
+      {/* Tipe & Kecamatan */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <label
+            htmlFor="kos-form-type"
+            className="mb-1.5 block text-xs font-bold text-[var(--jk-ink)]"
+          >
+            Tipe Kos{' '}
+            <span className="text-[var(--jk-danger-text)]" aria-hidden="true">
+              *
+            </span>
+          </label>
+          <select
+            id="kos-form-type"
+            name="type"
+            value={formData.type}
+            onChange={handleChange}
+            className="min-h-11 w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-100)] px-3.5 py-2 text-sm text-[var(--jk-ink)] focus:border-[var(--jk-sage-600)]"
+          >
+            <option value="putra">Khusus Putra</option>
+            <option value="putri">Khusus Putri</option>
+            <option value="campur">Campur</option>
+          </select>
+        </div>
+
+        <div>
+          <label
+            htmlFor="kos-form-district"
+            className="mb-1.5 block text-xs font-bold text-[var(--jk-ink)]"
+          >
+            Kecamatan{' '}
+            <span className="text-[var(--jk-danger-text)]" aria-hidden="true">
+              *
+            </span>
+          </label>
+          <select
+            id="kos-form-district"
+            name="district"
+            value={formData.district}
+            onChange={handleChange}
+            className="min-h-11 w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-100)] px-3.5 py-2 text-sm text-[var(--jk-ink)] focus:border-[var(--jk-sage-600)]"
+          >
+            {JAMBI_DISTRICTS.map((dist) => (
+              <option key={dist} value={dist}>
+                {dist}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Alamat Lengkap */}
+      <div>
+        <label
+          htmlFor="kos-form-address"
+          className="mb-1.5 block text-xs font-bold text-[var(--jk-ink)]"
+        >
+          Alamat Lengkap{' '}
+          <span className="text-[var(--jk-danger-text)]" aria-hidden="true">
+            *
+          </span>
+        </label>
+        <textarea
+          id="kos-form-address"
+          name="address"
+          rows={2}
+          value={formData.address}
+          onChange={handleChange}
+          placeholder="Jl. Lintas Sumatera, Lr. Nirwana No. 12, Mendalo Darat"
+          className="w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-100)] px-3.5 py-2.5 text-sm text-[var(--jk-ink)] placeholder:text-[var(--jk-muted)] focus:border-[var(--jk-sage-600)]"
+          required
+        />
+      </div>
+
+      {/* Koordinat & Peta Interaktif */}
+      <div className="space-y-3 rounded-[14px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-bold text-[var(--jk-ink)]">
+            Koordinat Lokasi (Peta &amp; Jarak){' '}
+            <span className="text-[var(--jk-danger-text)]" aria-hidden="true">
+              *
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={handleGetCurrentLocation}
+            disabled={geoLoading}
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-[8px] border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] px-3 text-xs font-bold text-[var(--jk-sage-700)] hover:bg-[var(--jk-sage-200)] disabled:opacity-50"
+          >
+            <FiCrosshair className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{geoLoading ? 'Mendeteksi...' : 'Gunakan Lokasi Saya'}</span>
+          </button>
+        </div>
+
+        {/* Presets */}
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--jk-muted)]">
+          <span className="font-semibold">Titik Cepat Jambi:</span>
+          {PRESET_COORDS.map((p) => (
             <button
+              key={p.label}
               type="button"
-              onClick={onClose}
-              className="text-xs text-slate-500 hover:text-slate-700 underline mt-2"
+              onClick={() =>
+                setFormData((prev) => ({
+                  ...prev,
+                  latitude: p.lat,
+                  longitude: p.lng,
+                }))
+              }
+              className="min-h-8 rounded-[8px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-50)] px-2.5 py-1 font-semibold text-[var(--jk-ink-body)] hover:border-[var(--jk-sage-600)] hover:text-[var(--jk-sage-700)]"
             >
-              Lewati, tambahkan nanti
+              {p.label}
             </button>
-          </div>
-        ) : (
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-5">
-          {error && (
-            <div className="p-3 text-xs bg-red-50 text-red-700 border border-red-200 rounded-xl">
-              {error}
-            </div>
-          )}
+          ))}
+        </div>
 
-          {/* Nama Kos */}
+        {/* Interactive Map Picker */}
+        <div
+          className="jk-map-warm overflow-hidden rounded-[12px] border border-[var(--jk-cream-border)]"
+          style={{ height: 260 }}
+        >
+          <MapContainer
+            center={[Number(formData.latitude) || -1.614, Number(formData.longitude) || 103.52]}
+            zoom={15}
+            style={{ height: '100%', width: '100%' }}
+            scrollWheelZoom
+          >
+            <TileLayer
+              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a>'
+              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+            />
+            <MapSizeInvalidator />
+            <MapClickHandler
+              onLocationSelect={(lat, lng) =>
+                setFormData((prev) => ({ ...prev, latitude: lat, longitude: lng }))
+              }
+            />
+            <DraggableMarker
+              lat={Number(formData.latitude) || -1.614}
+              lng={Number(formData.longitude) || 103.52}
+              onDragEnd={(lat, lng) =>
+                setFormData((prev) => ({ ...prev, latitude: lat, longitude: lng }))
+              }
+            />
+            <FlyToUpdater lat={Number(formData.latitude)} lng={Number(formData.longitude)} />
+          </MapContainer>
+        </div>
+        <p className="text-[11px] text-[var(--jk-muted)]">
+          Klik pada peta atau geser pin untuk menentukan lokasi kos, atau pilih titik cepat di atas.
+        </p>
+
+        <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Nama Kos <span className="text-red-500">*</span>
+            <label
+              htmlFor="kos-form-lat"
+              className="mb-1 block text-[11px] font-semibold text-[var(--jk-ink-body)]"
+            >
+              Latitude
             </label>
             <input
-              type="text"
-              name="name"
-              value={formData.name}
+              id="kos-form-lat"
+              type="number"
+              step="any"
+              name="latitude"
+              value={formData.latitude}
               onChange={handleChange}
-              placeholder="Contoh: Kos Putri Melati UNJA"
-              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
+              className="jk-tabular min-h-10 w-full rounded-[8px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3 py-1.5 font-mono text-xs text-[var(--jk-ink)] focus:border-[var(--jk-sage-600)]"
               required
             />
           </div>
-
-          {/* Tipe & Kecamatan */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Tipe Kos <span className="text-red-500">*</span>
-              </label>
-              <select
-                name="type"
-                value={formData.type}
-                onChange={handleChange}
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
-              >
-                <option value="putra">Khusus Putra</option>
-                <option value="putri">Khusus Putri</option>
-                <option value="campur">Campur</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Kecamatan <span className="text-red-500">*</span>
-              </label>
-              <select
-                name="district"
-                value={formData.district}
-                onChange={handleChange}
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
-              >
-                {JAMBI_DISTRICTS.map((dist) => (
-                  <option key={dist} value={dist}>
-                    {dist}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Alamat Lengkap */}
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Alamat Lengkap <span className="text-red-500">*</span>
+            <label
+              htmlFor="kos-form-lng"
+              className="mb-1 block text-[11px] font-semibold text-[var(--jk-ink-body)]"
+            >
+              Longitude
             </label>
-            <textarea
-              name="address"
-              rows={2}
-              value={formData.address}
+            <input
+              id="kos-form-lng"
+              type="number"
+              step="any"
+              name="longitude"
+              value={formData.longitude}
               onChange={handleChange}
-              placeholder="Jl. Lintas Sumatera, Lr. Nirwana No. 12, Mendalo Darat"
-              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
+              className="jk-tabular min-h-10 w-full rounded-[8px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3 py-1.5 font-mono text-xs text-[var(--jk-ink)] focus:border-[var(--jk-sage-600)]"
               required
             />
           </div>
-
-          {/* Koordinat & Peta Interaktif */}
-          <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-700">
-                Koordinat Lokasi (Peta & Jarak) <span className="text-red-500">*</span>
-              </span>
-              <button
-                type="button"
-                onClick={handleGetCurrentLocation}
-                disabled={geoLoading}
-                className="text-xs font-medium text-emerald-700 bg-emerald-100 hover:bg-emerald-200 px-2.5 py-1 rounded-lg transition"
-              >
-                {geoLoading ? 'Mendeteksi...' : <><FiCrosshair className="inline -mt-0.5 mr-1 h-3.5 w-3.5" />Gunakan Lokasi Saya</>}
-              </button>
-            </div>
-
-            {/* Presets buttons */}
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
-              <span className="font-medium">Titik Cepat Jambi:</span>
-              {PRESET_COORDS.map((p) => (
-                <button
-                  key={p.label}
-                  type="button"
-                  onClick={() =>
-                    setFormData((prev) => ({
-                      ...prev,
-                      latitude: p.lat,
-                      longitude: p.lng,
-                    }))
-                  }
-                  className="px-2 py-0.5 rounded-md bg-white border border-slate-200 hover:border-emerald-500 hover:text-emerald-700 transition"
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Interactive Map Picker */}
-            <div className="rounded-xl overflow-hidden border border-slate-200" style={{ height: 260 }}>
-              <MapContainer
-                center={[Number(formData.latitude) || -1.6140, Number(formData.longitude) || 103.5200]}
-                zoom={15}
-                style={{ height: '100%', width: '100%' }}
-                scrollWheelZoom
-              >
-                <TileLayer
-                  attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a>'
-                  url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                />
-                <MapClickHandler
-                  onLocationSelect={(lat, lng) =>
-                    setFormData((prev) => ({ ...prev, latitude: lat, longitude: lng }))
-                  }
-                />
-                <DraggableMarker
-                  lat={Number(formData.latitude) || -1.6140}
-                  lng={Number(formData.longitude) || 103.5200}
-                  onDragEnd={(lat, lng) =>
-                    setFormData((prev) => ({ ...prev, latitude: lat, longitude: lng }))
-                  }
-                />
-                <FlyToUpdater lat={Number(formData.latitude)} lng={Number(formData.longitude)} />
-              </MapContainer>
-            </div>
-            <p className="text-[10px] text-slate-400">Klik pada peta atau geser pin untuk menentukan lokasi kos. Anda juga bisa memilih titik cepat di atas.</p>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-medium text-slate-600 mb-0.5">
-                  Latitude
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  name="latitude"
-                  value={formData.latitude}
-                  onChange={handleChange}
-                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-emerald-600 font-mono"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-600 mb-0.5">
-                  Longitude
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  name="longitude"
-                  value={formData.longitude}
-                  onChange={handleChange}
-                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-emerald-600 font-mono"
-                  required
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Deskripsi */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Deskripsi Fasilitas & Lingkungan
-            </label>
-            <textarea
-              name="description"
-              rows={3}
-              value={formData.description}
-              onChange={handleChange}
-              placeholder="Jelaskan kenyamanan, akses jalan, keamanan 24 jam, dan info pendukung lainnya..."
-              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
-            />
-          </div>
-
-          {/* Status (jika edit) */}
-          {isEdit && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Status Listing
-              </label>
-              <select
-                name="status"
-                value={formData.status}
-                onChange={handleChange}
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
-              >
-                <option value="active">Aktif (Dapat Ditemukan)</option>
-                <option value="inactive">Nonaktif (Disembunyikan Sementara)</option>
-              </select>
-            </div>
-          )}
-
-          {/* Fasilitas Checkboxes */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-2">
-              Pilihan Fasilitas Kos
-            </label>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-48 overflow-y-auto p-2 bg-slate-50 rounded-xl border border-slate-200">
-              {availableFacilities.map((fac) => {
-                const checked = formData.facility_ids.includes(fac.id);
-                return (
-                  <label
-                    key={fac.id}
-                    className={`flex items-center gap-2 p-2 rounded-lg cursor-pointer text-xs border transition ${
-                      checked
-                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-medium'
-                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => handleFacilityToggle(fac.id)}
-                      className="rounded text-emerald-600 focus:ring-emerald-500"
-                    />
-                    <span className="truncate">{fac.name}</span>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Footer Submit */}
-          <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={loading}
-              className="px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-xl transition"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              disabled={loading}
-              className="px-5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition shadow-sm hover:shadow disabled:opacity-50"
-            >
-              {loading ? 'Menyimpan...' : isEdit ? 'Simpan Perubahan' : 'Daftarkan Kos'}
-            </button>
-          </div>
-        </form>
-        )}
+        </div>
       </div>
-    </div>
+
+      {/* Deskripsi */}
+      <div>
+        <label
+          htmlFor="kos-form-desc"
+          className="mb-1.5 block text-xs font-bold text-[var(--jk-ink)]"
+        >
+          Deskripsi Fasilitas &amp; Lingkungan
+        </label>
+        <textarea
+          id="kos-form-desc"
+          name="description"
+          rows={3}
+          value={formData.description}
+          onChange={handleChange}
+          placeholder="Jelaskan kenyamanan, akses jalan, keamanan 24 jam, dan info pendukung lainnya..."
+          className="w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-100)] px-3.5 py-2.5 text-sm text-[var(--jk-ink)] placeholder:text-[var(--jk-muted)] focus:border-[var(--jk-sage-600)]"
+        />
+      </div>
+
+      {/* Status (edit mode) */}
+      {isEdit && (
+        <div>
+          <label
+            htmlFor="kos-form-status"
+            className="mb-1.5 block text-xs font-bold text-[var(--jk-ink)]"
+          >
+            Status Listing
+          </label>
+          <select
+            id="kos-form-status"
+            name="status"
+            value={formData.status}
+            onChange={handleChange}
+            className="min-h-11 w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-100)] px-3.5 py-2 text-sm text-[var(--jk-ink)] focus:border-[var(--jk-sage-600)]"
+          >
+            <option value="active">Aktif (Dapat Ditemukan)</option>
+            <option value="inactive">Nonaktif (Disembunyikan Sementara)</option>
+          </select>
+        </div>
+      )}
+
+      {/* Fasilitas Checkboxes */}
+      <fieldset className="space-y-2">
+        <legend className="text-xs font-bold text-[var(--jk-ink)]">Pilihan Fasilitas Kos</legend>
+        <div className="grid max-h-48 grid-cols-2 gap-2 overflow-y-auto rounded-[12px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-2.5 sm:grid-cols-3">
+          {availableFacilities.map((fac) => {
+            const checked = formData.facility_ids.includes(fac.id);
+            return (
+              <label
+                key={fac.id}
+                className={`flex min-h-10 cursor-pointer items-center gap-2 rounded-[8px] border px-2.5 py-1.5 text-xs transition ${
+                  checked
+                    ? 'border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] font-semibold text-[var(--jk-sage-900)]'
+                    : 'border-[var(--jk-cream-300)] bg-[var(--jk-cream-50)] text-[var(--jk-ink-body)] hover:border-[var(--jk-cream-border)]'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => handleFacilityToggle(fac.id)}
+                  className="h-4 w-4 rounded accent-[var(--jk-sage-600)]"
+                />
+                <span className="truncate">{fac.name}</span>
+              </label>
+            );
+          })}
+        </div>
+      </fieldset>
+
+      {/* Footer Submit */}
+      <div className="flex items-center justify-end gap-3 border-t border-[var(--jk-cream-300)] pt-4">
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={loading}
+          className="jk-btn-outline min-h-11 px-4 text-xs font-bold"
+        >
+          Batal
+        </button>
+        <button
+          type="submit"
+          disabled={loading}
+          className="jk-btn-primary min-h-11 px-5 text-xs font-bold disabled:opacity-50"
+        >
+          {loading ? 'Menyimpan...' : isEdit ? 'Simpan Perubahan' : 'Daftarkan Kos'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export default function KosFormModal({ isOpen, onClose, onSuccess, initialData = null }) {
+  const isEdit = Boolean(initialData?.id);
+
+  return (
+    <AnimatedModal
+      isOpen={Boolean(isOpen)}
+      onClose={onClose}
+      title={isEdit ? 'Edit Properti Kos' : 'Tambah Kos Baru'}
+      subtitle="Isi data detail kos Anda untuk dipublikasikan di JeJakos"
+      maxWidthClass="max-w-2xl"
+    >
+      {isOpen && (
+        <KosFormContent
+          key={initialData?.id || 'create'}
+          initialData={initialData}
+          isEdit={isEdit}
+          onClose={onClose}
+          onSuccess={onSuccess}
+        />
+      )}
+    </AnimatedModal>
   );
 }

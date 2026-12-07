@@ -1,125 +1,236 @@
+import { Fragment } from 'react';
 import { Link } from 'react-router-dom';
-import { FiUser, FiCpu, FiAlertCircle, FiHome } from 'react-icons/fi';
+import { FiUser, FiAlertCircle, FiHome } from 'react-icons/fi';
 import ChatbotKosCard from './ChatbotKosCard';
+import { parseInlineTokens, parseMarkdownBlocks } from '../../utils/chatbotMarkdown';
 
-/**
- * Enhanced markdown-like parser for chatbot text responses:
- * Supports:
- * - Bold: **text**
- * - Markdown links: [Label](/kos/1) or [Label](https://...)
- * - Plain paths: /kos/1
- * - Headers: ### Header
- * - Bulleted lists: - item, * item
- * - Numbered lists: 1. item
- */
-function renderFormattedContent(text) {
-  if (!text) return null;
+function renderInlineNodes(nodes, isUser, keyPrefix) {
+  const linkClass = isUser
+    ? 'font-semibold text-[var(--jk-cream-100)] underline underline-offset-2 hover:text-white'
+    : 'font-semibold text-[var(--jk-wood-600)] underline underline-offset-2 hover:text-[var(--jk-ink)]';
 
-  const lines = text.split('\n');
+  const strongClass = isUser
+    ? 'font-bold text-white'
+    : 'font-bold text-[var(--jk-ink)]';
 
-  return lines.map((line, lineIdx) => {
-    const trimmed = line.trim();
+  const codeClass = isUser
+    ? 'rounded-[5px] bg-white/15 px-1.5 py-0.5 font-mono text-[0.9em] text-white'
+    : 'rounded-[5px] border border-[var(--jk-sage-200)] bg-[var(--jk-cream-50)] px-1.5 py-0.5 font-mono text-[0.9em] text-[var(--jk-ink)]';
 
-    // Empty lines as vertical space
-    if (!trimmed) {
-      return <div key={lineIdx} className="h-1.5" />;
-    }
+  return nodes.map((node, idx) => {
+    const key = `${keyPrefix}-${idx}`;
 
-    // Markdown Headers (### or ##)
-    const headerMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
-    if (headerMatch) {
-      return (
-        <h4 key={lineIdx} className="font-bold text-slate-900 text-xs sm:text-sm mt-1.5 mb-0.5">
-          {headerMatch[2]}
-        </h4>
-      );
-    }
-
-    // Parse inline tokens: bold **...**, markdown links [...](...), and /kos/:id
-    const parts = [];
-    // Regex for:
-    // 1: \[([^\]]+)\]\(([^)]+)\)  --> markdown link
-    // 2: \*\*([^*]+)\*\*          --> bold
-    // 3: \/kos\/\d+               --> plain kos link
-    const inlineRegex = /\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|(\/kos\/\d+)/g;
-    let lastIndex = 0;
-    let match;
-
-    while ((match = inlineRegex.exec(line)) !== null) {
-      if (match.index > lastIndex) {
-        parts.push(line.substring(lastIndex, match.index));
-      }
-
-      const [, linkText, linkUrl, boldText, plainKosLink] = match;
-
-      if (linkText && linkUrl) {
-        if (linkUrl.startsWith('/kos/')) {
-          parts.push(
-            <Link
-              key={`${lineIdx}-${match.index}`}
-              to={linkUrl}
-              className="text-emerald-700 hover:text-emerald-800 underline font-semibold"
-            >
-              {linkText}
-            </Link>
-          );
-        } else {
-          parts.push(
-            <a
-              key={`${lineIdx}-${match.index}`}
-              href={linkUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="text-emerald-700 hover:text-emerald-800 underline font-semibold"
-            >
-              {linkText}
-            </a>
-          );
-        }
-      } else if (boldText) {
-        parts.push(
-          <strong key={`${lineIdx}-${match.index}`} className="font-bold text-slate-900">
-            {boldText}
+    switch (node.type) {
+      case 'text':
+        return <Fragment key={key}>{node.value}</Fragment>;
+      case 'strong':
+        return (
+          <strong key={key} className={strongClass}>
+            {renderInlineNodes(node.children, isUser, key)}
           </strong>
         );
-      } else if (plainKosLink) {
-        parts.push(
-          <Link
-            key={`${lineIdx}-${match.index}`}
-            to={plainKosLink}
-            className="text-emerald-700 hover:text-emerald-800 underline font-semibold"
-          >
-            {plainKosLink}
-          </Link>
+      case 'em':
+        return (
+          <em key={key} className="italic">
+            {renderInlineNodes(node.children, isUser, key)}
+          </em>
         );
-      }
-
-      lastIndex = inlineRegex.lastIndex;
+      case 'strong_em':
+        return (
+          <strong key={key} className={`${strongClass} italic`}>
+            {renderInlineNodes(node.children, isUser, key)}
+          </strong>
+        );
+      case 'del':
+        return (
+          <del key={key} className="line-through opacity-75">
+            {renderInlineNodes(node.children, isUser, key)}
+          </del>
+        );
+      case 'code':
+        return (
+          <code key={key} className={codeClass}>
+            {node.value}
+          </code>
+        );
+      case 'link':
+        if (node.internal) {
+          return (
+            <Link key={key} to={node.href} className={linkClass}>
+              {renderInlineNodes(node.children, isUser, key)}
+            </Link>
+          );
+        }
+        return (
+          <a
+            key={key}
+            href={node.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={linkClass}
+          >
+            {renderInlineNodes(node.children, isUser, key)}
+          </a>
+        );
+      default:
+        return null;
     }
+  });
+}
 
-    if (lastIndex < line.length) {
-      parts.push(line.substring(lastIndex));
-    }
+function renderInline(text, isUser, keyPrefix) {
+  return renderInlineNodes(parseInlineTokens(text), isUser, keyPrefix);
+}
 
-    // List item styling
-    const isBullet = /^[•\-*]\s/.test(trimmed);
-    const isNumbered = /^\d+\.\s/.test(trimmed);
+function renderFormattedContent(text, isUser) {
+  if (!text) return null;
 
-    if (isBullet || isNumbered) {
-      return (
-        <div key={lineIdx} className="pl-3 relative text-xs sm:text-sm my-0.5 leading-relaxed">
-          <span className="font-extrabold text-emerald-700 mr-1.5 select-none">•</span>
-          {parts}
-        </div>
-      );
-    }
-
+  // Preserve user-typed text verbatim with clean line wrapping
+  if (isUser) {
     return (
-      <p key={lineIdx} className="text-xs sm:text-sm my-0.5 leading-relaxed">
-        {parts}
+      <p className="whitespace-pre-wrap break-words text-xs leading-relaxed sm:text-sm">
+        {text}
       </p>
     );
-  });
+  }
+
+  const blocks = parseMarkdownBlocks(text);
+  if (blocks.length === 0) return null;
+
+  return (
+    <div className="space-y-2 text-xs leading-relaxed sm:text-sm">
+      {blocks.map((block, blockIdx) => {
+        const key = `blk-${blockIdx}`;
+
+        if (block.type === 'hr') {
+          return (
+            <hr
+              key={key}
+              className="my-2 border-0 border-t border-[var(--jk-sage-200)]"
+            />
+          );
+        }
+
+        if (block.type === 'heading') {
+          return (
+            <h4
+              key={key}
+              className="pt-0.5 text-xs font-bold leading-snug text-[var(--jk-ink)] sm:text-sm"
+            >
+              {renderInline(block.content, false, key)}
+            </h4>
+          );
+        }
+
+        if (block.type === 'blockquote') {
+          return (
+            <blockquote
+              key={key}
+              className="border-l-2 border-[var(--jk-wood-500)] bg-[var(--jk-sage-50)] py-1.5 pl-3 pr-2.5 text-xs italic text-[var(--jk-ink-body)]"
+            >
+              {block.content.split('\n').map((qLine, qIdx) => (
+                <p key={`${key}-q-${qIdx}`} className={qIdx > 0 ? 'mt-1' : ''}>
+                  {renderInline(qLine, false, `${key}-q-${qIdx}`)}
+                </p>
+              ))}
+            </blockquote>
+          );
+        }
+
+        if (block.type === 'ordered_list') {
+          const hasNestedDetails = block.items.some((it) => it.children.length > 0);
+          return (
+            <ol key={key} className={hasNestedDetails ? 'space-y-2.5' : 'space-y-1.5'}>
+              {block.items.map((item, itemIdx) => (
+                <li key={`${key}-ol-${itemIdx}`} className="flex items-start gap-2">
+                  <span className="jk-tabular min-w-[1.35rem] shrink-0 text-right font-bold text-[var(--jk-wood-600)]">
+                    {item.number}.
+                  </span>
+                  <div className="min-w-0 flex-1 break-words">
+                    <div>{renderInline(item.content, false, `${key}-ol-${itemIdx}`)}</div>
+                    {item.children.length > 0 && (
+                      <ul className="mt-1 space-y-1">
+                        {item.children.map((child, childIdx) => (
+                          <li
+                            key={`${key}-ol-${itemIdx}-sub-${childIdx}`}
+                            className="flex items-start gap-2"
+                          >
+                            <span
+                              className="mt-[0.52em] h-1.5 w-1.5 shrink-0 rounded-full border border-[var(--jk-sage-600)] bg-transparent"
+                              aria-hidden="true"
+                            />
+                            <span className="min-w-0 flex-1 break-words">
+                              {renderInline(
+                                child.content,
+                                false,
+                                `${key}-ol-${itemIdx}-sub-${childIdx}`
+                              )}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          );
+        }
+
+        if (block.type === 'unordered_list') {
+          return (
+            <ul key={key} className="space-y-1.5">
+              {block.items.map((item, itemIdx) => (
+                <li key={`${key}-ul-${itemIdx}`} className="flex items-start gap-2">
+                  <span
+                    className="mt-[0.5em] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--jk-wood-500)]"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0 flex-1 break-words">
+                    <div>{renderInline(item.content, false, `${key}-ul-${itemIdx}`)}</div>
+                    {item.children.length > 0 && (
+                      <ul className="mt-1 space-y-1">
+                        {item.children.map((child, childIdx) => (
+                          <li
+                            key={`${key}-ul-${itemIdx}-sub-${childIdx}`}
+                            className="flex items-start gap-2"
+                          >
+                            <span
+                              className="mt-[0.52em] h-1.5 w-1.5 shrink-0 rounded-full border border-[var(--jk-sage-600)] bg-transparent"
+                              aria-hidden="true"
+                            />
+                            <span className="min-w-0 flex-1 break-words">
+                              {renderInline(
+                                child.content,
+                                false,
+                                `${key}-ul-${itemIdx}-sub-${childIdx}`
+                              )}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          );
+        }
+
+        // Paragraph block
+        return (
+          <p key={key} className="break-words">
+            {block.lines.map((pLine, lineIdx) => (
+              <Fragment key={`${key}-p-${lineIdx}`}>
+                {lineIdx > 0 && <br />}
+                {renderInline(pLine, false, `${key}-p-${lineIdx}`)}
+              </Fragment>
+            ))}
+          </p>
+        );
+      })}
+    </div>
+  );
 }
 
 export default function ChatbotMessage({ message, onPromptSelect }) {
@@ -129,56 +240,61 @@ export default function ChatbotMessage({ message, onPromptSelect }) {
   const hasKosCards = Array.isArray(message.kos) && message.kos.length > 0;
 
   return (
-    <div className={`flex w-full ${isUser ? 'justify-end' : 'justify-start'} my-2`}>
+    <div className={`my-2 flex w-full ${isUser ? 'justify-end' : 'justify-start'}`}>
       <div
-        className={`flex items-start gap-2.5 max-w-[92%] sm:max-w-[85%] ${
+        className={`flex max-w-[92%] items-start gap-2.5 sm:max-w-[86%] ${
           isUser ? 'flex-row-reverse' : 'flex-row'
         }`}
       >
-        {/* Avatar */}
+        {/* Role indicator without AI-slop robot/CPU glyph */}
         <div
-          className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 mt-0.5 shadow-2xs select-none ${
+          aria-hidden="true"
+          className={`mt-0.5 flex h-8 w-8 shrink-0 select-none items-center justify-center rounded-[10px] text-xs font-bold ${
             isUser
-              ? 'bg-emerald-600 text-white'
-              : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+              ? 'bg-[var(--jk-wood-500)] text-white'
+              : 'border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] text-[var(--jk-sage-700)]'
           }`}
         >
-          {isUser ? <FiUser className="w-4 h-4" /> : <FiCpu className="w-4 h-4" />}
+          {isUser ? <FiUser className="h-4 w-4" /> : 'JJ'}
         </div>
 
-        {/* Bubble & Cards Container */}
-        <div className="flex flex-col space-y-2 overflow-hidden flex-1">
-          {/* Text Bubble */}
+        <div className="flex flex-1 flex-col space-y-2 overflow-hidden">
           <div
-            className={`px-3.5 py-2.5 rounded-2xl shadow-2xs text-xs sm:text-sm leading-relaxed ${
+            className={`rounded-[14px] px-3.5 py-2.5 text-xs leading-relaxed sm:text-sm ${
               isUser
-                ? 'bg-emerald-600 text-white rounded-tr-xs'
-                : 'bg-white text-slate-800 rounded-tl-xs border border-slate-200/90 shadow-xs'
+                ? 'rounded-tr-[4px] bg-[var(--jk-wood-500)] text-white'
+                : 'rounded-tl-[4px] border border-[var(--jk-sage-200)] bg-[var(--jk-sage-100)] text-[var(--jk-ink)]'
             }`}
           >
-            {renderFormattedContent(message.content)}
+            {renderFormattedContent(message.content, isUser)}
 
-            {/* Fallback relaxation note */}
             {message.fallback_applied && message.fallback_reason && (
-              <div className="mt-2.5 pt-2 border-t border-slate-100 text-[11px] text-amber-900 bg-amber-50/90 p-2.5 rounded-xl border border-amber-200/60 leading-normal flex items-start gap-1.5">
-                <FiAlertCircle className="shrink-0 w-4 h-4 text-amber-600 mt-0.5" />
+              <div className="mt-2.5 flex items-start gap-2 rounded-[10px] border border-[var(--jk-warn-fill)]/30 bg-[var(--jk-warn-bg)] p-2.5 text-[11px] leading-normal text-[var(--jk-warn-text)]">
+                <FiAlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <div>
                   <strong>Penyesuaian Kriteria:</strong> {message.fallback_reason}
                 </div>
               </div>
             )}
+
+            {!isUser &&
+              Array.isArray(message.personalization_applied) &&
+              message.personalization_applied.length > 0 && (
+                <p className="mt-2 border-t border-[var(--jk-sage-200)] pt-1.5 text-[11px] font-medium text-[var(--jk-sage-700)]">
+                  Disesuaikan dengan preferensi akun Anda
+                </p>
+              )}
           </div>
 
-          {/* Kos Recommendations Cards Section (F-22) */}
           {hasKosCards && (
             <div className="space-y-2 pt-1">
-              <div className="flex items-center justify-between px-1">
-                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                  <FiHome className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Rekomendasi Kos Resmi ({message.kos.length})</span>
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--jk-ink)]">
+                  <FiHome className="h-3.5 w-3.5 text-[var(--jk-sage-600)]" aria-hidden="true" />
+                  <span>Rekomendasi Kos ({message.kos.length})</span>
                 </span>
-                <span className="text-[10px] text-emerald-600 font-semibold bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                  Data Terverifikasi
+                <span className="rounded-full bg-[var(--jk-success-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-success-text)]">
+                  Data Database
                 </span>
               </div>
 
@@ -194,10 +310,9 @@ export default function ChatbotMessage({ message, onPromptSelect }) {
             </div>
           )}
 
-          {/* Timestamp */}
           {message.timestamp && (
             <span
-              className={`text-[10px] text-slate-400 px-1 select-none ${
+              className={`select-none px-1 text-[11px] text-[var(--jk-muted)] ${
                 isUser ? 'text-right' : 'text-left'
               }`}
             >

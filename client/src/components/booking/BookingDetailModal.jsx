@@ -1,6 +1,17 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { FiClock, FiCheckCircle, FiHome, FiFlag, FiXCircle, FiSlash, FiX, FiMapPin, FiMessageCircle, FiCreditCard } from 'react-icons/fi';
+import {
+  FiClock,
+  FiCheckCircle,
+  FiHome,
+  FiFlag,
+  FiXCircle,
+  FiSlash,
+  FiMapPin,
+  FiMessageCircle,
+  FiCreditCard,
+} from 'react-icons/fi';
+import AnimatedModal from '../common/AnimatedModal';
 import { formatCurrency } from '../../utils/formatCurrency';
 import { getPhotoUrl } from '../../utils/imageUrl';
 import api from '../../services/api';
@@ -8,64 +19,68 @@ import api from '../../services/api';
 const STATUS_CONFIG = {
   pending: {
     label: 'Menunggu Konfirmasi',
-    badgeClass: 'bg-amber-100 text-amber-800 border-amber-200',
+    badgeClass:
+      'bg-[var(--jk-warn-bg)] text-[var(--jk-warn-text)] border-[var(--jk-warn-fill)]/35',
     icon: FiClock,
     desc: 'Menunggu persetujuan dari pemilik kos.',
   },
   accepted: {
     label: 'Diterima',
-    badgeClass: 'bg-blue-100 text-blue-800 border-blue-200',
+    badgeClass:
+      'bg-[var(--jk-info-bg)] text-[var(--jk-info-text)] border-[var(--jk-info-fill)]/35',
     icon: FiCheckCircle,
     desc: 'Pemilik menyetujui pesanan. Lakukan pembayaran atau hubungi pemilik untuk proses masuk.',
   },
   active: {
     label: 'Penghuni Aktif',
-    badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+    badgeClass:
+      'bg-[var(--jk-success-bg)] text-[var(--jk-success-text)] border-[var(--jk-sage-border)]',
     icon: FiHome,
     desc: 'Anda saat ini tercatat sebagai penghuni aktif di kos ini.',
   },
   completed: {
     label: 'Selesai',
-    badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+    badgeClass:
+      'bg-[var(--jk-cream-200)] text-[var(--jk-ink-body)] border-[var(--jk-cream-border)]',
     icon: FiFlag,
     desc: 'Masa sewa kamar telah berakhir.',
   },
   rejected: {
     label: 'Ditolak',
-    badgeClass: 'bg-rose-100 text-rose-800 border-rose-200',
+    badgeClass:
+      'bg-[var(--jk-danger-bg)] text-[var(--jk-danger-text)] border-[var(--jk-danger-fill)]/35',
     icon: FiXCircle,
     desc: 'Pemesanan tidak dapat diterima oleh pemilik.',
   },
   cancelled: {
     label: 'Dibatalkan',
-    badgeClass: 'bg-slate-100 text-slate-600 border-slate-200',
+    badgeClass:
+      'bg-[var(--jk-cream-200)] text-[var(--jk-muted)] border-[var(--jk-cream-300)]',
     icon: FiSlash,
     desc: 'Pemesanan telah dibatalkan.',
   },
 };
 
-export default function BookingDetailModal({
-  isOpen,
-  onClose,
-  booking,
-  onBookingCancelled,
-}) {
+function BookingDetailContent({ booking, onClose, onBookingCancelled }) {
   const navigate = useNavigate();
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
+  const [chatError, setChatError] = useState('');
   const [showConfirmCancel, setShowConfirmCancel] = useState(false);
-
-  if (!isOpen || !booking) return null;
+  const [imgFailed, setImgFailed] = useState(false);
 
   const statusInfo = STATUS_CONFIG[booking.status] || {
     label: booking.status,
-    badgeClass: 'bg-slate-100 text-slate-800 border-slate-200',
+    badgeClass:
+      'bg-[var(--jk-cream-200)] text-[var(--jk-ink-body)] border-[var(--jk-cream-border)]',
     icon: FiClock,
     desc: '',
   };
   const StatusIcon = statusInfo.icon;
 
   const canCancel = booking.status === 'pending' || booking.status === 'accepted';
+  const photoRaw = booking.room?.primary_photo || booking.kos?.primary_photo;
+  const photoSrc = !imgFailed && photoRaw ? getPhotoUrl(photoRaw) : null;
 
   const handleCancelBooking = async () => {
     setCancelling(true);
@@ -88,6 +103,7 @@ export default function BookingDetailModal({
   };
 
   const handleStartChat = async () => {
+    setChatError('');
     try {
       const res = await api.post('/conversations', {
         kos_id: booking.kos?.id,
@@ -99,7 +115,7 @@ export default function BookingDetailModal({
         navigate(`/conversations?id=${convId}`);
       }
     } catch (err) {
-      alert(err.response?.data?.error || 'Gagal menghubungkan percakapan');
+      setChatError(err.response?.data?.error || 'Gagal menghubungkan percakapan');
     }
   };
 
@@ -113,237 +129,260 @@ export default function BookingDetailModal({
     : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs overflow-y-auto">
-      <div className="bg-white rounded-3xl w-full max-w-lg p-6 sm:p-7 shadow-2xl border border-slate-100 text-left my-auto space-y-5 max-h-[92vh] overflow-y-auto">
-        {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="text-xl text-slate-700">
-              <StatusIcon className="w-5 h-5 shrink-0" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="font-bold text-base text-slate-900">
-                  Detail Pemesanan #{booking.id}
-                </h3>
-                <span
-                  className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${statusInfo.badgeClass}`}
-                >
-                  {statusInfo.label}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500">
-                Diajukan pada{' '}
-                {new Date(booking.created_at).toLocaleDateString('id-ID', {
-                  day: 'numeric',
-                  month: 'long',
-                  year: 'numeric',
-                })}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tutup"
-            className="w-8 h-8 shrink-0 flex items-center justify-center rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition cursor-pointer"
+    <div className="space-y-5 text-left">
+      {/* Status Summary Banner */}
+      <div className="rounded-[14px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-4 space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold ${statusInfo.badgeClass}`}
           >
-            <FiX className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Status Explanation Card */}
-        <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200/80 text-xs text-slate-600 space-y-1">
-          <p className="font-semibold text-slate-800">{statusInfo.desc}</p>
-          {booking.notes && (
-            <p className="text-[11px] text-slate-500 italic">
-              Catatan: &ldquo;{booking.notes}&rdquo;
-            </p>
-          )}
-        </div>
-
-        {/* Kos & Unit Information */}
-        <div className="space-y-2">
-          <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
-            Informasi Properti
+            <StatusIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{statusInfo.label}</span>
           </span>
-          <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 flex items-start gap-3.5">
-            {booking.room?.primary_photo || booking.kos?.primary_photo ? (
-              <img
-                src={getPhotoUrl(booking.room?.primary_photo || booking.kos?.primary_photo)}
-                alt={booking.kos?.name}
-                className="w-16 h-16 rounded-xl object-cover border border-slate-200 shrink-0"
-              />
-            ) : (
-              <div className="w-16 h-16 rounded-xl bg-emerald-100 text-emerald-800 font-bold flex items-center justify-center text-sm shrink-0">
-                KOS
-              </div>
-            )}
-            <div className="min-w-0 flex-1 space-y-1">
-              <Link
-                to={`/kos/${booking.kos?.id}`}
-                className="font-bold text-sm text-slate-900 hover:text-emerald-700 transition block truncate"
-              >
-                {booking.kos?.name}
-              </Link>
-              <p className="text-xs text-slate-600 truncate flex items-center gap-1">
-                <FiMapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span className="truncate">{booking.kos?.address}, {booking.kos?.district}</span>
-              </p>
-              <div className="flex items-center gap-2 text-xs">
-                <span className="font-bold text-emerald-700">
-                  Unit: {booking.room?.room_number || `Kamar #${booking.room?.id}`}
-                </span>
-                <span className="text-slate-300">•</span>
-                <span className="font-semibold text-slate-700">
-                  {formatCurrency(booking.room?.price)} / {booking.room?.pay_period || 'bulan'}
-                </span>
-              </div>
-            </div>
-          </div>
         </div>
-
-        {/* Rent Schedule & Dates */}
-        <div className="space-y-2">
-          <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
-            Jadwal Sewa
-          </span>
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200">
-              <span className="text-slate-500 block text-[11px]">Tanggal Check-in</span>
-              <span className="font-bold text-slate-900 block mt-0.5">
-                {booking.check_in_date || '-'}
-              </span>
-            </div>
-            <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200">
-              <span className="text-slate-500 block text-[11px]">Tanggal Check-out</span>
-              <span className="font-bold text-slate-900 block mt-0.5">
-                {booking.check_out_date || 'Fleksibel / Belum Ditentukan'}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Owner Information & Contact */}
-        <div className="space-y-2">
-          <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
-            Kontak Pemilik Kos
-          </span>
-          <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-800 font-bold flex items-center justify-center text-xs shrink-0">
-                {(booking.owner?.name || 'P')[0].toUpperCase()}
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-slate-900 truncate">
-                  {booking.owner?.name || 'Pemilik Kos'}
-                </p>
-                <p className="text-[11px] text-slate-500 truncate">
-                  {booking.owner?.phone || 'Nomor HP belum tersedia'}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={handleStartChat}
-                className="py-1.5 px-3 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5"
-              >
-                <FiMessageCircle className="w-3.5 h-3.5" />
-                <span>Chat</span>
-              </button>
-              {waUrl && (
-                <a
-                  href={waUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="py-1.5 px-3 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition shadow-xs"
-                >
-                  WhatsApp
-                </a>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Accepted Payment Callout */}
-        {booking.status === 'accepted' && (
-          <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-200 space-y-2 text-xs">
-            <div className="flex items-center gap-2 text-emerald-900 font-bold">
-              <FiCheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Pesanan Disetujui — Menunggu Pembayaran</span>
-            </div>
-            <p className="text-[11px] text-emerald-800 leading-relaxed">
-              Pemilik telah menyetujui pesanan Anda. Segera lakukan pembayaran tagihan sewa pertama untuk mengaktifkan status penghuni kamar ini.
-            </p>
-            <div className="pt-1">
-              <Link
-                to="/invoices"
-                onClick={onClose}
-                className="inline-flex items-center gap-2 py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition shadow-xs cursor-pointer"
-              >
-                <FiCreditCard className="w-3.5 h-3.5" />
-                <span>Buka Menu Tagihan & Bayar Sekarang</span>
-              </Link>
-            </div>
-          </div>
+        {statusInfo.desc && (
+          <p className="text-xs font-medium leading-relaxed text-[var(--jk-ink-body)]">
+            {statusInfo.desc}
+          </p>
         )}
+        {booking.notes && (
+          <p className="text-xs italic text-[var(--jk-muted)]">
+            Catatan: &ldquo;{booking.notes}&rdquo;
+          </p>
+        )}
+      </div>
 
-        {/* Cancellation Section */}
-        {showConfirmCancel ? (
-          <div className="p-4 bg-rose-50 rounded-2xl border border-rose-200 space-y-2.5 text-xs text-rose-900">
-            <p className="font-bold">Konfirmasi Pembatalan</p>
-            <p className="text-[11px] leading-relaxed text-rose-800">
-              Apakah Anda yakin ingin membatalkan pemesanan kamar ini? Tindakan ini tidak dapat diurungkan.
+      {/* Kos & Unit Information */}
+      <div className="space-y-2">
+        <span className="jk-label block text-[11px] text-[var(--jk-muted)]">
+          Informasi Properti
+        </span>
+        <div className="flex items-start gap-3.5 rounded-[14px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-3.5">
+          {photoSrc ? (
+            <img
+              src={photoSrc}
+              alt={booking.kos?.name || 'Foto properti kos'}
+              onError={() => setImgFailed(true)}
+              className="h-16 w-16 shrink-0 rounded-[10px] border border-[var(--jk-cream-300)] object-cover"
+            />
+          ) : (
+            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[10px] border border-[var(--jk-sage-200)] bg-[var(--jk-sage-100)] text-[var(--jk-sage-700)]">
+              <FiHome className="h-6 w-6" aria-hidden="true" />
+            </div>
+          )}
+          <div className="min-w-0 flex-1 space-y-1">
+            <Link
+              to={`/kos/${booking.kos?.id}`}
+              onClick={onClose}
+              className="block truncate text-sm font-bold text-[var(--jk-ink)] hover:text-[var(--jk-wood-500)]"
+            >
+              {booking.kos?.name}
+            </Link>
+            <p className="flex items-center gap-1 truncate text-xs text-[var(--jk-muted)]">
+              <FiMapPin className="h-3.5 w-3.5 shrink-0 text-[var(--jk-sage-600)]" aria-hidden="true" />
+              <span className="truncate">
+                {booking.kos?.address}, {booking.kos?.district}
+              </span>
             </p>
-            {cancelError && (
-              <p className="text-xs font-semibold text-rose-700">{cancelError}</p>
-            )}
-            <div className="flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                disabled={cancelling}
-                onClick={handleCancelBooking}
-                className="py-2 px-4 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition shadow-xs cursor-pointer disabled:opacity-50"
-              >
-                {cancelling ? 'Membatalkan...' : 'Ya, Batalkan Pesanan'}
-              </button>
-              <button
-                type="button"
-                disabled={cancelling}
-                onClick={() => setShowConfirmCancel(false)}
-                className="py-2 px-3 text-xs font-semibold text-slate-600 hover:bg-slate-200/60 rounded-xl transition cursor-pointer"
-              >
-                Jangan Batalkan
-              </button>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+              <span className="font-bold text-[var(--jk-sage-700)]">
+                Unit: {booking.room?.room_number || `Kamar #${booking.room?.id}`}
+              </span>
+              <span className="text-[var(--jk-cream-border)]" aria-hidden="true">
+                /
+              </span>
+              <span className="jk-tabular font-bold text-[var(--jk-wood-500)]">
+                {formatCurrency(booking.room?.price)} / {booking.room?.pay_period || 'bulan'}
+              </span>
             </div>
           </div>
-        ) : null}
-
-        {/* Bottom Actions */}
-        <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-3">
-          {canCancel && !showConfirmCancel ? (
-            <button
-              type="button"
-              onClick={() => setShowConfirmCancel(true)}
-              className="text-xs font-semibold text-rose-600 hover:text-rose-700 hover:underline cursor-pointer"
-            >
-              Batalkan Pemesanan
-            </button>
-          ) : (
-            <div />
-          )}
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="py-2.5 px-5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer"
-          >
-            Tutup
-          </button>
         </div>
       </div>
+
+      {/* Rent Schedule & Dates */}
+      <div className="space-y-2">
+        <span className="jk-label block text-[11px] text-[var(--jk-muted)]">
+          Jadwal Sewa
+        </span>
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <div className="rounded-[12px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-3">
+            <span className="block text-[11px] font-medium text-[var(--jk-muted)]">
+              Tanggal Check-in
+            </span>
+            <span className="jk-tabular mt-0.5 block text-xs font-bold text-[var(--jk-ink)]">
+              {booking.check_in_date || '-'}
+            </span>
+          </div>
+          <div className="rounded-[12px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-3">
+            <span className="block text-[11px] font-medium text-[var(--jk-muted)]">
+              Tanggal Check-out
+            </span>
+            <span className="jk-tabular mt-0.5 block text-xs font-bold text-[var(--jk-ink)]">
+              {booking.check_out_date || 'Fleksibel / Belum Ditentukan'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Owner Information & Contact */}
+      <div className="space-y-2">
+        <span className="jk-label block text-[11px] text-[var(--jk-muted)]">
+          Kontak Pemilik Kos
+        </span>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-3.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--jk-sage-200)] bg-[var(--jk-sage-100)] text-xs font-bold text-[var(--jk-sage-700)]">
+              {(booking.owner?.name || 'P')[0].toUpperCase()}
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-xs font-bold text-[var(--jk-ink)]">
+                {booking.owner?.name || 'Pemilik Kos'}
+              </p>
+              <p className="jk-tabular truncate text-[11px] text-[var(--jk-muted)]">
+                {booking.owner?.phone || 'Nomor HP belum tersedia'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={handleStartChat}
+              className="jk-btn-outline inline-flex min-h-10 items-center gap-1.5 px-3 text-xs font-bold"
+            >
+              <FiMessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Chat</span>
+            </button>
+            {waUrl && (
+              <a
+                href={waUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="jk-btn-secondary inline-flex min-h-10 items-center px-3 text-xs font-bold"
+              >
+                WhatsApp
+              </a>
+            )}
+          </div>
+        </div>
+        {chatError && (
+          <p
+            role="alert"
+            className="rounded-[10px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] px-3 py-2 text-xs font-semibold text-[var(--jk-danger-text)]"
+          >
+            {chatError}
+          </p>
+        )}
+      </div>
+
+      {/* Accepted Payment Callout */}
+      {booking.status === 'accepted' && (
+        <div className="space-y-2.5 rounded-[14px] border border-[var(--jk-sage-border)] bg-[var(--jk-sage-50)] p-4 text-xs">
+          <div className="flex items-center gap-2 font-bold text-[var(--jk-sage-900)]">
+            <FiCheckCircle className="h-4 w-4 shrink-0 text-[var(--jk-sage-600)]" aria-hidden="true" />
+            <span>Pesanan Disetujui: Menunggu Pembayaran</span>
+          </div>
+          <p className="leading-relaxed text-[var(--jk-ink-body)]">
+            Pemilik telah menyetujui pesanan Anda. Segera lakukan pembayaran tagihan sewa pertama untuk mengaktifkan status penghuni kamar ini.
+          </p>
+          <div className="pt-0.5">
+            <Link
+              to="/invoices"
+              onClick={onClose}
+              className="jk-btn-primary inline-flex min-h-11 items-center gap-2 px-4 text-xs font-bold"
+            >
+              <FiCreditCard className="h-4 w-4" aria-hidden="true" />
+              <span>Buka Menu Tagihan &amp; Bayar Sekarang</span>
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {/* Cancellation Confirmation Box */}
+      {showConfirmCancel && (
+        <div className="space-y-2.5 rounded-[14px] border border-[var(--jk-danger-fill)]/40 bg-[var(--jk-danger-bg)] p-4 text-xs text-[var(--jk-danger-text)]">
+          <p className="font-bold">Konfirmasi Pembatalan</p>
+          <p className="leading-relaxed">
+            Apakah Anda yakin ingin membatalkan pemesanan kamar ini? Tindakan ini tidak dapat diurungkan.
+          </p>
+          {cancelError && <p className="font-bold">{cancelError}</p>}
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              disabled={cancelling}
+              onClick={handleCancelBooking}
+              className="min-h-10 rounded-[10px] bg-[var(--jk-danger-fill)] px-4 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50"
+            >
+              {cancelling ? 'Membatalkan...' : 'Ya, Batalkan Pesanan'}
+            </button>
+            <button
+              type="button"
+              disabled={cancelling}
+              onClick={() => setShowConfirmCancel(false)}
+              className="jk-btn-outline min-h-10 px-3 text-xs font-semibold"
+            >
+              Jangan Batalkan
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Footer Actions */}
+      <div className="flex items-center justify-between gap-3 border-t border-[var(--jk-cream-300)] pt-4">
+        {canCancel && !showConfirmCancel ? (
+          <button
+            type="button"
+            onClick={() => setShowConfirmCancel(true)}
+            className="min-h-10 rounded-[10px] px-2 text-xs font-bold text-[var(--jk-danger-text)] underline-offset-4 hover:underline"
+          >
+            Batalkan Pemesanan
+          </button>
+        ) : (
+          <div />
+        )}
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="jk-btn-outline min-h-11 px-5 text-xs font-bold"
+        >
+          Tutup
+        </button>
+      </div>
     </div>
+  );
+}
+
+export default function BookingDetailModal({
+  isOpen,
+  onClose,
+  booking,
+  onBookingCancelled,
+}) {
+  const createdLabel = booking?.created_at
+    ? `Diajukan pada ${new Date(booking.created_at).toLocaleDateString('id-ID', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      })}`
+    : '';
+
+  return (
+    <AnimatedModal
+      isOpen={Boolean(isOpen && booking)}
+      onClose={onClose}
+      title={booking ? `Detail Pemesanan #${booking.id}` : 'Detail Pemesanan'}
+      subtitle={createdLabel}
+      maxWidthClass="max-w-lg"
+    >
+      {booking && (
+        <BookingDetailContent
+          key={booking.id}
+          booking={booking}
+          onClose={onClose}
+          onBookingCancelled={onBookingCancelled}
+        />
+      )}
+    </AnimatedModal>
   );
 }

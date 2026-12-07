@@ -30,6 +30,18 @@ const BookingController = {
         return res.status(404).json({ error: 'Kamar tidak ditemukan' });
       }
 
+      if (room.owner_is_deleted) {
+        return res.status(400).json({
+          error: 'Pemesanan tidak dapat diajukan karena akun pemilik kos ini telah dinonaktifkan',
+        });
+      }
+
+      if (!room.kos_is_approved || room.kos_status !== 'active') {
+        return res.status(400).json({
+          error: 'Pemesanan tidak dapat diajukan karena listing kos ini sedang tidak aktif atau belum terverifikasi',
+        });
+      }
+
       if (!room.is_available) {
         return res.status(400).json({ error: 'Kamar sudah tidak tersedia' });
       }

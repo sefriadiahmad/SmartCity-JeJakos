@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useId } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   FiClock,
   FiAlertTriangle,
@@ -15,6 +16,7 @@ import {
 import api from '../../../services/api';
 import { formatCurrency } from '../../../utils/formatCurrency';
 import { getPhotoUrl } from '../../../utils/imageUrl';
+import { JK_MOTION } from '../../../lib/gsap';
 import ManualPaymentModal from './ManualPaymentModal';
 
 const TABS = [
@@ -27,23 +29,53 @@ const TABS = [
 const STATUS_CONFIG = {
   unpaid: {
     label: 'Belum Dibayar',
-    badgeClass: 'bg-amber-100 text-amber-800 border-amber-200',
+    badgeClass: 'border-[var(--jk-warn-fill)]/35 bg-[var(--jk-warn-bg)] text-[var(--jk-warn-text)]',
     icon: FiClock,
   },
   overdue: {
     label: 'Lewat Jatuh Tempo',
-    badgeClass: 'bg-rose-100 text-rose-800 border-rose-200',
+    badgeClass: 'border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] text-[var(--jk-danger-text)]',
     icon: FiAlertTriangle,
   },
   paid: {
     label: 'Lunas',
-    badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+    badgeClass: 'border-[var(--jk-success-text)]/25 bg-[var(--jk-success-bg)] text-[var(--jk-success-text)]',
     icon: FiCheckCircle,
   },
 };
 
+function TenantThumb({ src, name }) {
+  const [failedSrc, setFailedSrc] = useState(null);
+  const showImage = Boolean(src) && failedSrc !== src;
+
+  if (!showImage) {
+    return (
+      <div
+        aria-hidden="true"
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] text-xs font-bold text-[var(--jk-sage-700)]"
+      >
+        {(name || 'P')[0].toUpperCase()}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={name || 'Penyewa'}
+      width={40}
+      height={40}
+      referrerPolicy="no-referrer"
+      onError={() => setFailedSrc(src)}
+      className="h-10 w-10 shrink-0 rounded-full border border-[var(--jk-sage-border)] object-cover"
+    />
+  );
+}
+
 export default function TagihanPenghuniTab({ kosList = [], onStatsUpdated }) {
   const navigate = useNavigate();
+  const shouldReduceMotion = useReducedMotion();
+  const idPrefix = useId();
 
   const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -52,7 +84,6 @@ export default function TagihanPenghuniTab({ kosList = [], onStatsUpdated }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedKosFilter, setSelectedKosFilter] = useState('');
 
-  // Modals & Feedback
   const [manualPaymentInvoice, setManualPaymentInvoice] = useState(null);
   const [remindingId, setRemindingId] = useState(null);
   const [actionFeedback, setActionFeedback] = useState(null);
@@ -64,9 +95,7 @@ export default function TagihanPenghuniTab({ kosList = [], onStatsUpdated }) {
       const res = await api.get('/invoices', { params: { limit: 100 } });
       const data = res.data?.invoices || [];
       setInvoices(data);
-      if (onStatsUpdated) {
-        onStatsUpdated(data);
-      }
+      if (onStatsUpdated) onStatsUpdated(data);
     } catch (err) {
       setError(err.response?.data?.error || 'Gagal memuat tagihan penghuni');
     } finally {
@@ -96,7 +125,6 @@ export default function TagihanPenghuniTab({ kosList = [], onStatsUpdated }) {
     };
   }, [onStatsUpdated]);
 
-  // Tab counts
   const tabCounts = useMemo(() => {
     const counts = { all: invoices.length, unpaid: 0, overdue: 0, paid: 0 };
     invoices.forEach((inv) => {
@@ -107,43 +135,28 @@ export default function TagihanPenghuniTab({ kosList = [], onStatsUpdated }) {
     return counts;
   }, [invoices]);
 
-  // Total sums
   const totals = useMemo(() => {
     let unpaidSum = 0;
     let overdueSum = 0;
     let paidSum = 0;
-
     invoices.forEach((inv) => {
       const amt = parseFloat(inv.amount) || 0;
       if (inv.status === 'unpaid') unpaidSum += amt;
       else if (inv.status === 'overdue') overdueSum += amt;
       else if (inv.status === 'paid') paidSum += amt;
     });
-
-    return {
-      unpaidSum,
-      overdueSum,
-      paidSum,
-      outstandingSum: unpaidSum + overdueSum,
-    };
+    return { unpaidSum, overdueSum, paidSum, outstandingSum: unpaidSum + overdueSum };
   }, [invoices]);
 
-  // Filtered invoices
   const filteredInvoices = useMemo(() => {
     let list = invoices;
-
-    if (activeTab === 'unpaid') {
-      list = list.filter((i) => i.status === 'unpaid');
-    } else if (activeTab === 'overdue') {
-      list = list.filter((i) => i.status === 'overdue');
-    } else if (activeTab === 'paid') {
-      list = list.filter((i) => i.status === 'paid');
-    }
+    if (activeTab === 'unpaid') list = list.filter((i) => i.status === 'unpaid');
+    else if (activeTab === 'overdue') list = list.filter((i) => i.status === 'overdue');
+    else if (activeTab === 'paid') list = list.filter((i) => i.status === 'paid');
 
     if (selectedKosFilter) {
       list = list.filter((i) => String(i.kos?.id) === String(selectedKosFilter));
     }
-
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       list = list.filter(
@@ -154,26 +167,19 @@ export default function TagihanPenghuniTab({ kosList = [], onStatsUpdated }) {
           i.kos?.name?.toLowerCase().includes(q)
       );
     }
-
     return list;
   }, [invoices, activeTab, selectedKosFilter, searchQuery]);
 
-  // Send single reminder (F-35)
   const handleSendReminder = async (invoice) => {
     setRemindingId(invoice.id);
     setActionFeedback(null);
     try {
       await api.post(`/invoices/${invoice.id}/remind`, {
-        note: `Pengingat pembayaran sewa kos kamar ${
-          invoice.room?.room_number || ''
-        } sebesar ${formatCurrency(invoice.amount)}`,
+        note: `Pengingat pembayaran sewa kos kamar ${invoice.room?.room_number || ''} sebesar ${formatCurrency(invoice.amount)}`,
       });
-
       setActionFeedback({
         type: 'success',
-        text: `Pengingat tagihan #${invoice.id} berhasil dikirimkan ke ${
-          invoice.tenant?.name || 'penyewa'
-        } via notifikasi in-app dan email.`,
+        text: `Pengingat tagihan #${invoice.id} berhasil dikirimkan ke ${invoice.tenant?.name || 'penyewa'} via notifikasi dan email.`,
       });
     } catch (err) {
       setActionFeedback({
@@ -185,16 +191,11 @@ export default function TagihanPenghuniTab({ kosList = [], onStatsUpdated }) {
     }
   };
 
-  // Payment recorded handler (F-33)
   const handlePaymentRecorded = (updatedInvoice) => {
-    setInvoices((prev) =>
-      prev.map((i) => (i.id === updatedInvoice.id ? updatedInvoice : i))
-    );
+    setInvoices((prev) => prev.map((i) => (i.id === updatedInvoice.id ? updatedInvoice : i)));
     setActionFeedback({
       type: 'success',
-      text: `Pembayaran tagihan #${updatedInvoice.id} dari ${
-        updatedInvoice.tenant?.name || 'Penyewa'
-      } berhasil dicatat LUNAS. Status sewa penghuni otomatis diperbarui.`,
+      text: `Pembayaran tagihan #${updatedInvoice.id} dari ${updatedInvoice.tenant?.name || 'Penyewa'} berhasil dicatat lunas.`,
     });
   };
 
@@ -205,88 +206,92 @@ export default function TagihanPenghuniTab({ kosList = [], onStatsUpdated }) {
         recipient_id: invoice.tenant?.id,
       });
       const convId = res.data?.conversation?.id;
-      if (convId) {
-        navigate(`/conversations?id=${convId}`);
-      }
+      if (convId) navigate(`/conversations?id=${convId}`);
     } catch (err) {
-      alert(err.response?.data?.error || 'Gagal memulai percakapan');
+      setActionFeedback({
+        type: 'error',
+        text: err.response?.data?.error || 'Gagal memulai percakapan.',
+      });
     }
   };
 
   return (
     <div className="space-y-6 text-left">
       {/* Metric Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="p-5 bg-amber-50/70 rounded-2xl border border-amber-200/80 shadow-xs">
-          <p className="text-xs font-medium text-amber-800 uppercase tracking-wider">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="rounded-[14px] border border-[var(--jk-warn-fill)]/35 bg-[var(--jk-warn-bg)] p-4">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--jk-warn-text)]">
             Total Belum Terbayar
           </p>
-          <p className="text-2xl font-extrabold text-amber-900 mt-1">
+          <p className="jk-tabular mt-1 text-2xl font-extrabold text-[var(--jk-warn-text)]">
             {formatCurrency(totals.outstandingSum)}
           </p>
-          <p className="text-[11px] text-amber-700 mt-0.5">
+          <p className="jk-tabular mt-0.5 text-xs text-[var(--jk-warn-text)]/85">
             {tabCounts.unpaid + tabCounts.overdue} tagihan aktif
           </p>
         </div>
 
-        <div className="p-5 bg-rose-50/70 rounded-2xl border border-rose-200/80 shadow-xs">
-          <p className="text-xs font-medium text-rose-800 uppercase tracking-wider">
+        <div className="rounded-[14px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] p-4">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--jk-danger-text)]">
             Tertunggak / Lewat Tempo
           </p>
-          <p className="text-2xl font-extrabold text-rose-900 mt-1">
+          <p className="jk-tabular mt-1 text-2xl font-extrabold text-[var(--jk-danger-text)]">
             {formatCurrency(totals.overdueSum)}
           </p>
-          <p className="text-[11px] text-rose-700 mt-0.5">
+          <p className="jk-tabular mt-0.5 text-xs text-[var(--jk-danger-text)]/85">
             {tabCounts.overdue} tagihan perlu diingatkan
           </p>
         </div>
 
-        <div className="p-5 bg-emerald-50/70 rounded-2xl border border-emerald-200/80 shadow-xs">
-          <p className="text-xs font-medium text-emerald-800 uppercase tracking-wider">
+        <div className="rounded-[14px] border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] p-4">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--jk-sage-700)]">
             Penerimaan Sewa Lunas
           </p>
-          <p className="text-2xl font-extrabold text-emerald-900 mt-1">
+          <p className="jk-tabular mt-1 text-2xl font-extrabold text-[var(--jk-wood-500)]">
             {formatCurrency(totals.paidSum)}
           </p>
-          <p className="text-[11px] text-emerald-700 mt-0.5">
+          <p className="jk-tabular mt-0.5 text-xs text-[var(--jk-sage-700)]">
             {tabCounts.paid} pembayaran tercatat
           </p>
         </div>
       </div>
 
-      {/* Action feedback banner */}
+      {/* Feedback Banner */}
       {actionFeedback && (
         <div
-          className={`p-4 rounded-2xl border text-xs flex items-center justify-between gap-3 shadow-xs ${
+          role={actionFeedback.type === 'error' ? 'alert' : 'status'}
+          className={`flex items-center justify-between gap-3 rounded-[14px] border p-4 text-xs font-semibold ${
             actionFeedback.type === 'success'
-              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-              : 'bg-red-50 text-red-800 border-red-200'
+              ? 'border-[var(--jk-success-text)]/25 bg-[var(--jk-success-bg)] text-[var(--jk-success-text)]'
+              : 'border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] text-[var(--jk-danger-text)]'
           }`}
         >
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span>
-              {actionFeedback.type === 'success' ? (
-                <FiCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-              ) : (
-                <FiAlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-              )}
-            </span>
-            <span className="font-semibold break-words">{actionFeedback.text}</span>
+            {actionFeedback.type === 'success' ? (
+              <FiCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <FiAlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+            <span className="break-words">{actionFeedback.text}</span>
           </div>
           <button
             type="button"
             onClick={() => setActionFeedback(null)}
-            aria-label="Tutup"
-            className="shrink-0 text-slate-400 hover:text-slate-600 font-bold p-1 cursor-pointer"
+            aria-label="Tutup pesan status"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-black/5"
           >
-            <FiX className="w-4 h-4" />
+            <FiX className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       )}
 
-      {/* Tabs & Filters Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200 pb-2">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+      {/* Tabs & Filters */}
+      <div className="flex flex-col justify-between gap-3 border-b border-[var(--jk-cream-300)] pb-3 md:flex-row md:items-center">
+        <div
+          role="tablist"
+          aria-label="Filter status tagihan penghuni"
+          className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           {TABS.map((tab) => {
             const count = tabCounts[tab.id] || 0;
             const isActive = activeTab === tab.id;
@@ -294,17 +299,29 @@ export default function TagihanPenghuniTab({ kosList = [], onStatsUpdated }) {
               <button
                 key={tab.id}
                 type="button"
+                role="tab"
+                aria-selected={isActive}
                 onClick={() => setActiveTab(tab.id)}
-                className={`py-2 px-3 text-xs font-bold rounded-xl transition whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                className={`relative flex min-h-10 shrink-0 items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-xs font-bold transition-colors ${
                   isActive
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'text-white'
+                    : 'text-[var(--jk-muted)] hover:bg-[var(--jk-cream-100)] hover:text-[var(--jk-ink)]'
                 }`}
               >
-                <span>{tab.label}</span>
+                {isActive && (
+                  <motion.span
+                    layoutId="tagihan-owner-tab"
+                    transition={shouldReduceMotion ? { duration: 0 } : JK_MOTION.springSnappy}
+                    className="absolute inset-0 rounded-[10px] bg-[var(--jk-sage-600)]"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-extrabold ${
-                    isActive ? 'bg-emerald-700 text-white' : 'bg-slate-200 text-slate-700'
+                  className={`jk-tabular relative z-10 rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                    isActive
+                      ? 'bg-[var(--jk-sage-700)] text-white'
+                      : 'bg-[var(--jk-cream-200)] text-[var(--jk-ink)]'
                   }`}
                 >
                   {count}
@@ -314,87 +331,100 @@ export default function TagihanPenghuniTab({ kosList = [], onStatsUpdated }) {
           })}
         </div>
 
-        {/* Filter by Kos & Search Bar */}
         <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
           {kosList.length > 1 && (
-            <select
-              value={selectedKosFilter}
-              onChange={(e) => setSelectedKosFilter(e.target.value)}
-              className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium text-slate-700 sm:w-auto"
-            >
-              <option value="">Semua Kos Anda</option>
-              {kosList.map((k) => (
-                <option key={k.id} value={k.id}>
-                  {k.name}
-                </option>
-              ))}
-            </select>
+            <div>
+              <label htmlFor={`${idPrefix}-kos-filter`} className="sr-only">
+                Saring berdasarkan properti kos
+              </label>
+              <select
+                id={`${idPrefix}-kos-filter`}
+                value={selectedKosFilter}
+                onChange={(e) => setSelectedKosFilter(e.target.value)}
+                className="min-h-10 w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3 py-1.5 text-xs font-semibold text-[var(--jk-ink)] sm:w-auto"
+              >
+                <option value="">Semua Kos Anda</option>
+                {kosList.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
 
           <div className="relative w-full sm:w-56">
+            <label htmlFor={`${idPrefix}-search`} className="sr-only">
+              Cari penyewa atau nomor kamar
+            </label>
+            <FiSearch
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--jk-muted)]"
+              aria-hidden="true"
+            />
             <input
+              id={`${idPrefix}-search`}
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari penyewa, kamar..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium text-slate-800"
+              className="min-h-10 w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] py-1.5 pl-9 pr-3 text-xs font-medium text-[var(--jk-ink)] placeholder:text-[var(--jk-muted)]"
             />
-            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">
-              <FiSearch className="w-3.5 h-3.5" />
-            </span>
           </div>
         </div>
       </div>
 
       {/* Invoice List */}
       {loading ? (
-        <div className="py-20 flex justify-center items-center">
-          <div className="animate-spin rounded-full h-8 w-8 border-3 border-emerald-600 border-t-transparent" />
+        <div role="status" aria-label="Memuat tagihan penghuni" className="space-y-4">
+          <span className="sr-only">Memuat tagihan penghuni...</span>
+          {[1, 2].map((n) => (
+            <div
+              key={n}
+              aria-hidden="true"
+              className="h-40 animate-pulse rounded-[16px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-200)]"
+            />
+          ))}
         </div>
       ) : error ? (
-        <div className="p-8 text-center bg-white rounded-3xl border border-red-200 shadow-xs space-y-3">
-          <p className="text-sm font-semibold text-red-600">{error}</p>
-          <button
-            type="button"
-            onClick={fetchInvoices}
-            className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition cursor-pointer"
-          >
+        <div
+          role="alert"
+          className="space-y-3 rounded-[16px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] p-8 text-center"
+        >
+          <p className="text-sm font-semibold text-[var(--jk-danger-text)]">{error}</p>
+          <button type="button" onClick={fetchInvoices} className="jk-btn-primary text-xs">
             Coba Lagi
           </button>
         </div>
       ) : filteredInvoices.length === 0 ? (
-        <div className="py-16 text-center bg-white rounded-3xl border border-dashed border-slate-300 p-8 space-y-3">
-          <div className="w-14 h-14 mx-auto rounded-2xl bg-slate-50 text-slate-400 flex items-center justify-center border border-slate-200">
-            <FiFileText className="w-7 h-7 text-slate-300" />
-          </div>
-          <div>
-            <h3 className="text-sm font-bold text-slate-900">
-              {searchQuery || selectedKosFilter
-                ? 'Tidak Ada Tagihan yang Cocok'
-                : 'Tidak Ada Tagihan di Kategori Ini'}
-            </h3>
-            <p className="text-xs text-slate-500 max-w-sm mx-auto mt-0.5">
-              {searchQuery || selectedKosFilter
-                ? 'Coba ganti filter kos atau kata kunci pencarian.'
-                : 'Tagihan sewa penghuni akan otomatis tercatat di sini saat pemesanan kamar disetujui.'}
-            </p>
-          </div>
+        <div className="space-y-3 rounded-[18px] border border-dashed border-[var(--jk-cream-border)] bg-[var(--jk-cream-100)] p-10 text-center">
+          <FiFileText className="mx-auto h-8 w-8 text-[var(--jk-sage-600)]" aria-hidden="true" />
+          <h3 className="jk-display text-lg font-semibold text-[var(--jk-ink)]">
+            {searchQuery || selectedKosFilter
+              ? 'Tidak Ada Tagihan yang Cocok'
+              : 'Tidak Ada Tagihan di Kategori Ini'}
+          </h3>
+          <p className="mx-auto max-w-sm text-xs text-[var(--jk-muted)]">
+            {searchQuery || selectedKosFilter
+              ? 'Coba ubah filter kos atau kata kunci pencarian.'
+              : 'Tagihan sewa penghuni otomatis tercatat saat pemesanan kamar disetujui.'}
+          </p>
         </div>
       ) : (
         <div className="space-y-4">
           {filteredInvoices.map((inv) => {
             const badge = STATUS_CONFIG[inv.status] || {
               label: inv.status,
-              badgeClass: 'bg-slate-100 text-slate-800 border-slate-200',
+              badgeClass: 'border-[var(--jk-cream-300)] bg-[var(--jk-cream-200)] text-[var(--jk-ink)]',
               icon: FiClock,
             };
             const BadgeIcon = badge.icon;
-
             const isUnpaid = inv.status === 'unpaid' || inv.status === 'overdue';
             const isReminding = remindingId === inv.id;
 
             const waUrl = inv.tenant?.phone
-              ? `https://wa.me/${inv.tenant.phone.replace(/^0/, '62').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+              ? `https://wa.me/${inv.tenant.phone
+                  .replace(/^0/, '62')
+                  .replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
                   `Halo ${inv.tenant.name || 'Penyewa'}, mengenai tagihan sewa kamar ${
                     inv.room?.room_number || ''
                   } di ${inv.kos?.name || ''} sebesar ${formatCurrency(
@@ -404,19 +434,24 @@ export default function TagihanPenghuniTab({ kosList = [], onStatsUpdated }) {
               : null;
 
             return (
-              <div
-                key={inv.id}
-                className="p-5 bg-white rounded-3xl border border-slate-200 shadow-xs hover:border-slate-300 transition space-y-4"
-              >
-                {/* Header row */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2 text-xs">
-                    <span className="font-extrabold text-slate-800">Tagihan #{inv.id}</span>
-                    <span className="text-slate-300">•</span>
-                    <span className="text-slate-500">
+              <article key={inv.id} className="jk-card space-y-4 p-5">
+                {/* Header */}
+                <div className="flex flex-col justify-between gap-2 border-b border-[var(--jk-cream-300)] pb-3 sm:flex-row sm:items-center">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="jk-tabular font-extrabold text-[var(--jk-ink)]">
+                      Tagihan #{inv.id}
+                    </span>
+                    <span aria-hidden="true" className="text-[var(--jk-cream-border)]">
+                      /
+                    </span>
+                    <span className="text-[var(--jk-muted)]">
                       Jatuh tempo:{' '}
                       <strong
-                        className={inv.status === 'overdue' ? 'text-rose-600' : 'text-slate-800'}
+                        className={`jk-tabular ${
+                          inv.status === 'overdue'
+                            ? 'text-[var(--jk-danger-text)]'
+                            : 'text-[var(--jk-ink)]'
+                        }`}
                       >
                         {inv.due_date}
                       </strong>
@@ -424,62 +459,59 @@ export default function TagihanPenghuniTab({ kosList = [], onStatsUpdated }) {
                   </div>
 
                   <span
-                    className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full border self-start sm:self-auto ${badge.badgeClass}`}
+                    className={`inline-flex items-center gap-1.5 self-start rounded-full border px-3 py-1 text-xs font-bold sm:self-auto ${badge.badgeClass}`}
                   >
-                    <BadgeIcon className="w-3.5 h-3.5 shrink-0" />
+                    <BadgeIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>{badge.label}</span>
                   </span>
                 </div>
 
-                {/* Body Row */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-                  {/* Column 1: Penghuni */}
-                  <div className="space-y-1.5">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                {/* Body */}
+                <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-3">
+                  {/* Tenant */}
+                  <div className="space-y-2">
+                    <span className="block text-[11px] font-bold uppercase tracking-wider text-[var(--jk-muted)]">
                       Penyewa Kamar
                     </span>
                     <div className="flex items-center gap-3">
-                      {inv.tenant?.photo_url ? (
-                        <img
-                          src={getPhotoUrl(inv.tenant?.photo_url)}
-                          alt={inv.tenant?.name}
-                          className="w-10 h-10 rounded-full object-cover border border-emerald-500 shrink-0"
-                        />
-                      ) : (
-                        <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-800 font-bold flex items-center justify-center text-xs shrink-0">
-                          {(inv.tenant?.name || 'U')[0].toUpperCase()}
-                        </div>
-                      )}
+                      <TenantThumb
+                        src={inv.tenant?.photo_url ? getPhotoUrl(inv.tenant.photo_url) : null}
+                        name={inv.tenant?.name}
+                      />
                       <div className="min-w-0 text-xs">
-                        <p className="font-bold text-slate-900 truncate">
+                        <p className="truncate text-sm font-bold text-[var(--jk-ink)]">
                           {inv.tenant?.name || 'Penyewa'}
                         </p>
-                        <p className="text-[11px] text-slate-500 truncate">
+                        <p className="jk-tabular truncate text-[var(--jk-muted)]">
                           {inv.tenant?.phone || 'No. HP belum diisi'}
                         </p>
                       </div>
                     </div>
                   </div>
 
-                  {/* Column 2: Rincian Kamar & Biaya */}
+                  {/* Property & Amount */}
                   <div className="space-y-1.5 text-xs">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                      Properti & Unit
+                    <span className="block text-[11px] font-bold uppercase tracking-wider text-[var(--jk-muted)]">
+                      Properti &amp; Nominal
                     </span>
-                    <p className="font-bold text-slate-900 truncate">{inv.kos?.name}</p>
-                    <div className="flex items-center gap-2">
-                      <span className="text-slate-600 font-semibold">
+                    <p className="truncate text-sm font-bold text-[var(--jk-ink)]">
+                      {inv.kos?.name}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-[var(--jk-ink-body)]">
                         Unit: {inv.room?.room_number || `Kamar #${inv.room?.id}`}
                       </span>
-                      <span className="text-slate-300">•</span>
-                      <span className="font-extrabold text-emerald-700 text-sm">
+                      <span aria-hidden="true" className="text-[var(--jk-cream-border)]">
+                        /
+                      </span>
+                      <span className="jk-tabular text-base font-extrabold text-[var(--jk-wood-500)]">
                         {formatCurrency(inv.amount)}
                       </span>
                     </div>
 
                     {inv.paid_at && (
-                      <p className="text-[11px] text-emerald-700 font-medium pt-0.5 flex items-center gap-1">
-                        <FiCheck className="w-3.5 h-3.5 shrink-0" />
+                      <p className="flex items-center gap-1 pt-0.5 text-xs font-semibold text-[var(--jk-success-text)]">
+                        <FiCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                         <span>
                           Lunas pada{' '}
                           {new Date(inv.paid_at).toLocaleDateString('id-ID', {
@@ -493,61 +525,58 @@ export default function TagihanPenghuniTab({ kosList = [], onStatsUpdated }) {
                     )}
 
                     {inv.payment_ref && (
-                      <p className="text-[10px] text-slate-400 italic line-clamp-1">
+                      <p className="line-clamp-1 text-[11px] italic text-[var(--jk-muted)]">
                         Ket: &ldquo;{inv.payment_ref}&rdquo;
                       </p>
                     )}
                   </div>
 
-                  {/* Column 3: Actions for Owner (F-33, F-35) */}
-                  <div className="space-y-2 md:pl-2">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                  {/* Owner Actions */}
+                  <div className="space-y-2.5 md:pl-2">
+                    <span className="block text-[11px] font-bold uppercase tracking-wider text-[var(--jk-muted)]">
                       Tindakan
                     </span>
 
-                    {/* Tombol Catat Bayar Manual (F-33) */}
                     {isUnpaid ? (
                       <div className="space-y-2">
                         <button
                           type="button"
                           onClick={() => setManualPaymentInvoice(inv)}
-                          className="w-full py-2 px-3 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="jk-btn-primary min-h-10 w-full px-3 py-2 text-xs"
                         >
-                          <FiDollarSign className="w-3.5 h-3.5" />
+                          <FiDollarSign className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Catat Bayar Manual</span>
                         </button>
 
-                        {/* Tombol Kirim Pengingat (F-35) */}
                         <button
                           type="button"
                           disabled={isReminding}
                           onClick={() => handleSendReminder(inv)}
-                          className="w-full py-1.5 px-3 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-[10px] border border-[var(--jk-warn-fill)]/35 bg-[var(--jk-warn-bg)] px-3 py-2 text-xs font-bold text-[var(--jk-warn-text)] transition-colors hover:opacity-90 disabled:opacity-50"
                         >
-                          <FiBell className="w-3.5 h-3.5" />
+                          <FiBell className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>{isReminding ? 'Mengirim...' : 'Kirim Pengingat'}</span>
                         </button>
                       </div>
                     ) : (
-                      <div className="p-2 bg-emerald-50/60 rounded-xl border border-emerald-100 text-center">
-                        <span className="text-xs font-bold text-emerald-800 block flex items-center justify-center gap-1">
-                          <FiCheck className="w-3.5 h-3.5" />
+                      <div className="rounded-[12px] border border-[var(--jk-success-text)]/20 bg-[var(--jk-success-bg)] p-3 text-center">
+                        <span className="inline-flex items-center justify-center gap-1 text-xs font-bold text-[var(--jk-success-text)]">
+                          <FiCheck className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Pembayaran Selesai</span>
                         </span>
-                        <span className="text-[10px] text-emerald-600 block mt-0.5">
+                        <span className="mt-0.5 block text-[11px] text-[var(--jk-success-text)]/85">
                           Metode: {inv.payment_method?.toUpperCase() || 'MANUAL'}
                         </span>
                       </div>
                     )}
 
-                    {/* Contacts */}
-                    <div className="flex items-center gap-2 pt-1">
+                    <div className="flex items-center gap-2 pt-0.5">
                       <button
                         type="button"
                         onClick={() => handleStartChat(inv)}
-                        className="flex-1 py-1.5 px-2.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition flex items-center justify-center gap-1 cursor-pointer"
+                        className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-[10px] border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] px-3 py-1.5 text-xs font-bold text-[var(--jk-ink)] hover:bg-[var(--jk-sage-200)]"
                       >
-                        <FiMessageCircle className="w-3.5 h-3.5" />
+                        <FiMessageCircle className="h-3.5 w-3.5 text-[var(--jk-sage-700)]" aria-hidden="true" />
                         <span>Chat</span>
                       </button>
 
@@ -556,7 +585,7 @@ export default function TagihanPenghuniTab({ kosList = [], onStatsUpdated }) {
                           href={waUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="flex-1 py-1.5 px-2.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition text-center shadow-xs"
+                          className="inline-flex min-h-10 flex-1 items-center justify-center rounded-[10px] bg-[var(--jk-sage-600)] px-3 py-1.5 text-xs font-bold text-white hover:bg-[var(--jk-sage-700)]"
                         >
                           WhatsApp
                         </a>
@@ -564,13 +593,12 @@ export default function TagihanPenghuniTab({ kosList = [], onStatsUpdated }) {
                     </div>
                   </div>
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>
       )}
 
-      {/* Manual Payment Modal (F-33) */}
       <ManualPaymentModal
         isOpen={Boolean(manualPaymentInvoice)}
         onClose={() => setManualPaymentInvoice(null)}
