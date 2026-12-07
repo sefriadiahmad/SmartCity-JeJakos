@@ -36,6 +36,7 @@ function ProfileAvatar({ src, name }) {
       alt={name || 'Foto profil'}
       width={96}
       height={96}
+      referrerPolicy="no-referrer"
       onError={() => setFailedSrc(src)}
       className="h-24 w-24 shrink-0 rounded-full border-2 border-[var(--jk-wood-400)] object-cover"
     />

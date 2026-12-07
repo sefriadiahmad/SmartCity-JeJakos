@@ -38,6 +38,7 @@ function UserAvatar({ avatar, user, size = 'h-10 w-10' }) {
           alt=""
           width={40}
           height={40}
+          referrerPolicy="no-referrer"
           onError={() => setFailedSrc(avatar)}
           className="h-full w-full object-cover"
         />

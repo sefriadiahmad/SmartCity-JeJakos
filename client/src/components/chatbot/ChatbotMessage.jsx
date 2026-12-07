@@ -1,117 +1,236 @@
+import { Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import { FiUser, FiAlertCircle, FiHome } from 'react-icons/fi';
 import ChatbotKosCard from './ChatbotKosCard';
+import { parseInlineTokens, parseMarkdownBlocks } from '../../utils/chatbotMarkdown';
+
+function renderInlineNodes(nodes, isUser, keyPrefix) {
+  const linkClass = isUser
+    ? 'font-semibold text-[var(--jk-cream-100)] underline underline-offset-2 hover:text-white'
+    : 'font-semibold text-[var(--jk-wood-600)] underline underline-offset-2 hover:text-[var(--jk-ink)]';
+
+  const strongClass = isUser
+    ? 'font-bold text-white'
+    : 'font-bold text-[var(--jk-ink)]';
+
+  const codeClass = isUser
+    ? 'rounded-[5px] bg-white/15 px-1.5 py-0.5 font-mono text-[0.9em] text-white'
+    : 'rounded-[5px] border border-[var(--jk-sage-200)] bg-[var(--jk-cream-50)] px-1.5 py-0.5 font-mono text-[0.9em] text-[var(--jk-ink)]';
+
+  return nodes.map((node, idx) => {
+    const key = `${keyPrefix}-${idx}`;
+
+    switch (node.type) {
+      case 'text':
+        return <Fragment key={key}>{node.value}</Fragment>;
+      case 'strong':
+        return (
+          <strong key={key} className={strongClass}>
+            {renderInlineNodes(node.children, isUser, key)}
+          </strong>
+        );
+      case 'em':
+        return (
+          <em key={key} className="italic">
+            {renderInlineNodes(node.children, isUser, key)}
+          </em>
+        );
+      case 'strong_em':
+        return (
+          <strong key={key} className={`${strongClass} italic`}>
+            {renderInlineNodes(node.children, isUser, key)}
+          </strong>
+        );
+      case 'del':
+        return (
+          <del key={key} className="line-through opacity-75">
+            {renderInlineNodes(node.children, isUser, key)}
+          </del>
+        );
+      case 'code':
+        return (
+          <code key={key} className={codeClass}>
+            {node.value}
+          </code>
+        );
+      case 'link':
+        if (node.internal) {
+          return (
+            <Link key={key} to={node.href} className={linkClass}>
+              {renderInlineNodes(node.children, isUser, key)}
+            </Link>
+          );
+        }
+        return (
+          <a
+            key={key}
+            href={node.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={linkClass}
+          >
+            {renderInlineNodes(node.children, isUser, key)}
+          </a>
+        );
+      default:
+        return null;
+    }
+  });
+}
+
+function renderInline(text, isUser, keyPrefix) {
+  return renderInlineNodes(parseInlineTokens(text), isUser, keyPrefix);
+}
 
 function renderFormattedContent(text, isUser) {
   if (!text) return null;
 
-  const lines = text.split('\n');
-  const linkClass = isUser
-    ? 'font-semibold text-[var(--jk-wood-200)] underline underline-offset-2'
-    : 'font-semibold text-[var(--jk-wood-600)] hover:text-[var(--jk-ink)] underline underline-offset-2';
-
-  return lines.map((line, lineIdx) => {
-    const trimmed = line.trim();
-
-    if (!trimmed) {
-      return <div key={lineIdx} className="h-1.5" />;
-    }
-
-    const headerMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
-    if (headerMatch) {
-      return (
-        <h4
-          key={lineIdx}
-          className={`mt-1.5 mb-0.5 text-xs font-bold sm:text-sm ${
-            isUser ? 'text-white' : 'text-[var(--jk-ink)]'
-          }`}
-        >
-          {headerMatch[2]}
-        </h4>
-      );
-    }
-
-    const parts = [];
-    const inlineRegex = /\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|(\/kos\/\d+)/g;
-    let lastIndex = 0;
-    let match;
-
-    while ((match = inlineRegex.exec(line)) !== null) {
-      if (match.index > lastIndex) {
-        parts.push(line.substring(lastIndex, match.index));
-      }
-
-      const [, linkText, linkUrl, boldText, plainKosLink] = match;
-
-      if (linkText && linkUrl) {
-        if (linkUrl.startsWith('/kos/')) {
-          parts.push(
-            <Link key={`${lineIdx}-${match.index}`} to={linkUrl} className={linkClass}>
-              {linkText}
-            </Link>
-          );
-        } else {
-          parts.push(
-            <a
-              key={`${lineIdx}-${match.index}`}
-              href={linkUrl}
-              target="_blank"
-              rel="noreferrer"
-              className={linkClass}
-            >
-              {linkText}
-            </a>
-          );
-        }
-      } else if (boldText) {
-        parts.push(
-          <strong
-            key={`${lineIdx}-${match.index}`}
-            className={isUser ? 'font-bold text-white' : 'font-bold text-[var(--jk-ink)]'}
-          >
-            {boldText}
-          </strong>
-        );
-      } else if (plainKosLink) {
-        parts.push(
-          <Link key={`${lineIdx}-${match.index}`} to={plainKosLink} className={linkClass}>
-            {plainKosLink}
-          </Link>
-        );
-      }
-
-      lastIndex = inlineRegex.lastIndex;
-    }
-
-    if (lastIndex < line.length) {
-      parts.push(line.substring(lastIndex));
-    }
-
-    const isBullet = /^[•\-*]\s/.test(trimmed);
-    const isNumbered = /^\d+\.\s/.test(trimmed);
-
-    if (isBullet || isNumbered) {
-      return (
-        <div key={lineIdx} className="relative my-0.5 pl-3 text-xs leading-relaxed sm:text-sm">
-          <span
-            className={`mr-1.5 select-none font-bold ${
-              isUser ? 'text-[var(--jk-wood-200)]' : 'text-[var(--jk-wood-500)]'
-            }`}
-            aria-hidden="true"
-          >
-            •
-          </span>
-          {parts}
-        </div>
-      );
-    }
-
+  // Preserve user-typed text verbatim with clean line wrapping
+  if (isUser) {
     return (
-      <p key={lineIdx} className="my-0.5 text-xs leading-relaxed sm:text-sm">
-        {parts}
+      <p className="whitespace-pre-wrap break-words text-xs leading-relaxed sm:text-sm">
+        {text}
       </p>
     );
-  });
+  }
+
+  const blocks = parseMarkdownBlocks(text);
+  if (blocks.length === 0) return null;
+
+  return (
+    <div className="space-y-2 text-xs leading-relaxed sm:text-sm">
+      {blocks.map((block, blockIdx) => {
+        const key = `blk-${blockIdx}`;
+
+        if (block.type === 'hr') {
+          return (
+            <hr
+              key={key}
+              className="my-2 border-0 border-t border-[var(--jk-sage-200)]"
+            />
+          );
+        }
+
+        if (block.type === 'heading') {
+          return (
+            <h4
+              key={key}
+              className="pt-0.5 text-xs font-bold leading-snug text-[var(--jk-ink)] sm:text-sm"
+            >
+              {renderInline(block.content, false, key)}
+            </h4>
+          );
+        }
+
+        if (block.type === 'blockquote') {
+          return (
+            <blockquote
+              key={key}
+              className="border-l-2 border-[var(--jk-wood-500)] bg-[var(--jk-sage-50)] py-1.5 pl-3 pr-2.5 text-xs italic text-[var(--jk-ink-body)]"
+            >
+              {block.content.split('\n').map((qLine, qIdx) => (
+                <p key={`${key}-q-${qIdx}`} className={qIdx > 0 ? 'mt-1' : ''}>
+                  {renderInline(qLine, false, `${key}-q-${qIdx}`)}
+                </p>
+              ))}
+            </blockquote>
+          );
+        }
+
+        if (block.type === 'ordered_list') {
+          const hasNestedDetails = block.items.some((it) => it.children.length > 0);
+          return (
+            <ol key={key} className={hasNestedDetails ? 'space-y-2.5' : 'space-y-1.5'}>
+              {block.items.map((item, itemIdx) => (
+                <li key={`${key}-ol-${itemIdx}`} className="flex items-start gap-2">
+                  <span className="jk-tabular min-w-[1.35rem] shrink-0 text-right font-bold text-[var(--jk-wood-600)]">
+                    {item.number}.
+                  </span>
+                  <div className="min-w-0 flex-1 break-words">
+                    <div>{renderInline(item.content, false, `${key}-ol-${itemIdx}`)}</div>
+                    {item.children.length > 0 && (
+                      <ul className="mt-1 space-y-1">
+                        {item.children.map((child, childIdx) => (
+                          <li
+                            key={`${key}-ol-${itemIdx}-sub-${childIdx}`}
+                            className="flex items-start gap-2"
+                          >
+                            <span
+                              className="mt-[0.52em] h-1.5 w-1.5 shrink-0 rounded-full border border-[var(--jk-sage-600)] bg-transparent"
+                              aria-hidden="true"
+                            />
+                            <span className="min-w-0 flex-1 break-words">
+                              {renderInline(
+                                child.content,
+                                false,
+                                `${key}-ol-${itemIdx}-sub-${childIdx}`
+                              )}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          );
+        }
+
+        if (block.type === 'unordered_list') {
+          return (
+            <ul key={key} className="space-y-1.5">
+              {block.items.map((item, itemIdx) => (
+                <li key={`${key}-ul-${itemIdx}`} className="flex items-start gap-2">
+                  <span
+                    className="mt-[0.5em] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--jk-wood-500)]"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0 flex-1 break-words">
+                    <div>{renderInline(item.content, false, `${key}-ul-${itemIdx}`)}</div>
+                    {item.children.length > 0 && (
+                      <ul className="mt-1 space-y-1">
+                        {item.children.map((child, childIdx) => (
+                          <li
+                            key={`${key}-ul-${itemIdx}-sub-${childIdx}`}
+                            className="flex items-start gap-2"
+                          >
+                            <span
+                              className="mt-[0.52em] h-1.5 w-1.5 shrink-0 rounded-full border border-[var(--jk-sage-600)] bg-transparent"
+                              aria-hidden="true"
+                            />
+                            <span className="min-w-0 flex-1 break-words">
+                              {renderInline(
+                                child.content,
+                                false,
+                                `${key}-ul-${itemIdx}-sub-${childIdx}`
+                              )}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          );
+        }
+
+        // Paragraph block
+        return (
+          <p key={key} className="break-words">
+            {block.lines.map((pLine, lineIdx) => (
+              <Fragment key={`${key}-p-${lineIdx}`}>
+                {lineIdx > 0 && <br />}
+                {renderInline(pLine, false, `${key}-p-${lineIdx}`)}
+              </Fragment>
+            ))}
+          </p>
+        );
+      })}
+    </div>
+  );
 }
 
 export default function ChatbotMessage({ message, onPromptSelect }) {
@@ -157,6 +276,14 @@ export default function ChatbotMessage({ message, onPromptSelect }) {
                 </div>
               </div>
             )}
+
+            {!isUser &&
+              Array.isArray(message.personalization_applied) &&
+              message.personalization_applied.length > 0 && (
+                <p className="mt-2 border-t border-[var(--jk-sage-200)] pt-1.5 text-[11px] font-medium text-[var(--jk-sage-700)]">
+                  Disesuaikan dengan preferensi akun Anda
+                </p>
+              )}
           </div>
 
           {hasKosCards && (

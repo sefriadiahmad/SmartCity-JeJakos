@@ -188,6 +188,191 @@ KOS_IDS: [1, 999, 888]`;
 
     console.log(`✓ End-to-End Search passed (Returned ${searchRes.kos.length} kos cards)`);
 
+    // ------------------------------------------------------------
+    // 9. Personalization Context & Explicit Override Logic
+    // ------------------------------------------------------------
+    console.log('9. Testing Personalization Criteria Enrichment & Explicit Override...');
+    const mockUserContext = {
+      is_authenticated: true,
+      user_id: 5,
+      name: 'Ari Pratama',
+      display_name: 'Ari',
+      role: 'pencari',
+      active_booking: {
+        id: 99,
+        status: 'active',
+        kos_id: 1,
+        kos_name: 'Kos Putra Mendalo Asri',
+        kos_type: 'putra',
+        district: 'Jambi Luar Kota',
+        room_number: 'A1',
+        price: 550000,
+        pay_period: 'bulanan',
+      },
+      current_booking: {
+        id: 99,
+        status: 'active',
+        kos_id: 1,
+        kos_name: 'Kos Putra Mendalo Asri',
+        kos_type: 'putra',
+        district: 'Jambi Luar Kota',
+        room_number: 'A1',
+        price: 550000,
+        pay_period: 'bulanan',
+      },
+      unpaid_invoices: {
+        unpaid_count: 1,
+        overdue_count: 0,
+        next_due_date: '2026-12-20',
+        total_unpaid_amount: 550000,
+      },
+      inferred_preferences: {
+        type: 'putra',
+        preferred_area: 'UNJA Mendalo',
+        preferred_district: 'Jambi Luar Kota',
+        preferred_landmark: ChatbotService.JAMBI_LANDMARKS[0],
+        typical_budget: 600000,
+        preferred_facilities: ['WiFi'],
+        booked_kos_ids: [1],
+        previously_shown_kos_ids: [1],
+      },
+      greeting: 'Halo, Ari! Saya lihat Anda sedang menempati Kos Putra Mendalo Asri.',
+    };
+
+    // 9a. Open personalized request inherits user preferences
+    const vagueParsed = {
+      intent: 'search',
+      location: null,
+      landmark: null,
+      district: null,
+      lat: null,
+      lng: null,
+      radius: null,
+      type: null,
+      max_price: null,
+      min_price: null,
+      facilities: [],
+      pay_period: null,
+      missing_preferences: ['type', 'location', 'budget', 'facilities'],
+    };
+    const personalizedResult = ChatbotService.applyPersonalizationToCriteria(
+      vagueParsed,
+      mockUserContext,
+      'Rekomendasi kos yang cocok untuk saya'
+    );
+    assert.strictEqual(personalizedResult.effectiveCriteria.type, 'putra');
+    assert.strictEqual(personalizedResult.effectiveCriteria.location, 'UNJA Mendalo');
+    assert.ok(personalizedResult.effectiveCriteria.max_price > 600000);
+    assert.ok(personalizedResult.effectiveCriteria.facilities.includes('WiFi'));
+    assert.ok(personalizedResult.personalizationApplied.includes('type'));
+    assert.ok(personalizedResult.personalizationApplied.includes('location'));
+
+    // 9b. Explicit criteria MUST override user's inferred preferences
+    const explicitParsed = {
+      intent: 'search',
+      location: 'UNBARI / Telanaipura',
+      landmark: ChatbotService.JAMBI_LANDMARKS[2],
+      district: 'Danau Teluk',
+      lat: -1.6045,
+      lng: 103.5930,
+      radius: 3000,
+      type: 'putri',
+      max_price: 1000000,
+      min_price: null,
+      facilities: ['AC'],
+      pay_period: 'bulanan',
+      missing_preferences: [],
+    };
+    const overrideResult = ChatbotService.applyPersonalizationToCriteria(
+      explicitParsed,
+      mockUserContext,
+      'Cari kos putri dekat UNBARI budget 1jt ada AC'
+    );
+    assert.strictEqual(overrideResult.effectiveCriteria.type, 'putri');
+    assert.strictEqual(overrideResult.effectiveCriteria.location, 'UNBARI / Telanaipura');
+    assert.strictEqual(overrideResult.effectiveCriteria.max_price, 1000000);
+    assert.deepStrictEqual(overrideResult.personalizationApplied, []);
+
+    // 9c. Prompt builder includes personalization block ONLY when authenticated
+    const authPrompt = ChatbotService.buildPrompt({
+      message: 'Rekomendasi kos untuk saya',
+      candidateKos: candidateMock,
+      criteria: personalizedResult.effectiveCriteria,
+      userContext: mockUserContext,
+      personalizationApplied: personalizedResult.personalizationApplied,
+    });
+    assert.ok(authPrompt.fullUserPrompt.includes('KONTEKS PENGGUNA TERAUTENTIKASI'));
+    assert.ok(authPrompt.systemInstruction.includes('Ari'));
+    assert.ok(!authPrompt.fullUserPrompt.includes('@gmail.com'));
+
+    const guestPrompt = ChatbotService.buildPrompt({
+      message: 'Cari kos dekat UNJA',
+      candidateKos: candidateMock,
+      criteria: vagueParsed,
+      userContext: null,
+    });
+    assert.ok(!guestPrompt.fullUserPrompt.includes('KONTEKS PENGGUNA TERAUTENTIKASI'));
+
+    // 9d. Fallback response personalizes greeting & account status without breaking guest flow
+    const authGreetingFallback = ChatbotService.buildFallbackResponse({
+      message: 'Halo',
+      criteria: { intent: 'greeting' },
+      candidateKos: [],
+      userContext: mockUserContext,
+    });
+    assert.ok(authGreetingFallback.message.includes('Ari'));
+
+    const guestAccountFallback = ChatbotService.buildFallbackResponse({
+      message: 'Status booking saya?',
+      criteria: { intent: 'account_info' },
+      candidateKos: [],
+      userContext: null,
+    });
+    assert.ok(guestAccountFallback.message.toLowerCase().includes('masuk'));
+
+    const authAccountFallback = ChatbotService.buildFallbackResponse({
+      message: 'Status booking saya?',
+      criteria: { intent: 'account_info' },
+      candidateKos: [],
+      userContext: mockUserContext,
+    });
+    assert.ok(authAccountFallback.message.includes('Ari'));
+    assert.ok(authAccountFallback.message.includes('Kos Putra Mendalo Asri'));
+
+    // 9e. Live DB buildUserContext for seeded user 5 (Ari Pratama)
+    const liveUserCtx = await ChatbotService.buildUserContext(5);
+    assert.ok(liveUserCtx && liveUserCtx.is_authenticated);
+    assert.strictEqual(liveUserCtx.display_name, 'Ari');
+    assert.ok(liveUserCtx.greeting.includes('Ari'));
+    assert.strictEqual(liveUserCtx.quick_prompts.length, 4);
+
+    console.log('✓ Personalization context, explicit overrides, prompt enrichment & fallback passed');
+
+    // ------------------------------------------------------------
+    // 10. Response Formatting & Punctuation Sanitizer
+    // ------------------------------------------------------------
+    console.log('10. Testing Response Formatting & Punctuation Sanitizer...');
+    const messyReply = `Halo ! Berikut pilihan untuk Anda :
+
+• 1. ** Kos Putra Mendalo Asri ** ( putra )
+   • - **Harga :** Rp 550.000 / bulan
+   - **Tipe: **Putra dan ** Fasilitas: ** WiFi , CCTV 24 Jam
+   - **Tautan :** [Lihat Detail](/kos/1)
+
+(KOS_IDS: [1])`;
+
+    const parsedFormatted = ChatbotService.parseResponse(messyReply, candidateMock);
+    assert.deepStrictEqual(parsedFormatted.kos_ids, [1]);
+    assert.ok(!parsedFormatted.message.includes('KOS_IDS'), 'KOS_IDS tag must be stripped');
+    assert.ok(!parsedFormatted.message.includes('()'), 'Empty parentheses left by KOS_IDS must be removed');
+    assert.ok(!parsedFormatted.message.includes('• 1.'), 'Double bullet+number marker must be cleaned');
+    assert.ok(!parsedFormatted.message.includes('• -'), 'Double bullet+dash marker must be cleaned');
+    assert.ok(parsedFormatted.message.includes('1. **Kos Putra Mendalo Asri** (putra)'));
+    assert.ok(parsedFormatted.message.includes('Rp 550.000/bulan'));
+    assert.ok(parsedFormatted.message.includes('**Tipe:** Putra dan **Fasilitas:** WiFi, CCTV 24 Jam'));
+    assert.ok(parsedFormatted.message.includes('Halo! Berikut pilihan untuk Anda:'));
+    console.log('✓ Response formatting & punctuation sanitizer passed');
+
     console.log('\nALL CHATBOT SERVICE TESTS PASSED!');
     process.exit(0);
   } catch (err) {

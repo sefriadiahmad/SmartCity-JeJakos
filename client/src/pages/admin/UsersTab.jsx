@@ -80,6 +80,7 @@ function UserThumb({ src, name, dimmed = false }) {
       alt={name || 'Pengguna'}
       width={40}
       height={40}
+      referrerPolicy="no-referrer"
       onError={() => setFailedSrc(src)}
       className={`h-10 w-10 shrink-0 rounded-full border border-[var(--jk-sage-border)] object-cover ${
         dimmed ? 'opacity-60 grayscale' : ''

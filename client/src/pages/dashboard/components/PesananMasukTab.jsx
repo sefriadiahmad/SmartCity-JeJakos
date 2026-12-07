@@ -86,6 +86,7 @@ function TenantAvatar({ src, name }) {
       alt={name || 'Calon penghuni'}
       width={44}
       height={44}
+      referrerPolicy="no-referrer"
       onError={() => setFailedSrc(src)}
       className="h-11 w-11 shrink-0 rounded-full border border-[var(--jk-sage-border)] object-cover"
     />

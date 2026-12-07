@@ -23,6 +23,7 @@ function SenderAvatar({ src, name }) {
       alt={name || 'Pengirim'}
       width={28}
       height={28}
+      referrerPolicy="no-referrer"
       onError={() => setFailedSrc(src)}
       className="h-7 w-7 shrink-0 rounded-full border border-[var(--jk-sage-200)] object-cover"
     />

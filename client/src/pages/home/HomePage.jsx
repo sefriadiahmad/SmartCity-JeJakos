@@ -147,7 +147,7 @@ const CHATBOT_PROMPTS = [
 const FAQS = [
   [
     'Apakah saya harus punya akun untuk mencari kos?',
-    'Tidak. Anda dapat menelusuri, menyaring, dan membandingkan seluruh listing publik tanpa masuk akun. Akun diperlukan saat ingin memesan kamar, mengirim pesan ke pemilik, atau memakai Tanya JeJakos.',
+    'Tidak. Anda dapat menelusuri, menyaring, membandingkan seluruh listing publik, hingga berkonsultasi di Tanya JeJakos tanpa masuk akun. Akun diperlukan saat ingin memesan kamar, mengirim pesan ke pemilik, serta menyimpan riwayat dan personalisasi Tanya JeJakos.',
   ],
   [
     'Bagaimana cara mencari kos dekat kampus di Jambi?',
@@ -1062,7 +1062,7 @@ export default function HomePage() {
               Ceritakan kebutuhan kos Anda dalam satu kalimat.
             </h2>
             <p className="mt-3 max-w-[48ch] text-sm leading-relaxed text-[var(--jk-sage-200)]">
-              Tulis kampus tujuan, fasilitas yang wajib ada, dan kisaran anggaran bulanan. Asisten akan mencocokkan langsung dengan listing aktif di database JeJakos.
+              Tulis kampus tujuan, fasilitas yang wajib ada, dan kisaran anggaran bulanan. Bisa langsung dicoba tanpa masuk akun—atau masuk untuk riwayat tersimpan dan rekomendasi yang lebih personal.
             </p>
             <div className="mt-6">
               <button

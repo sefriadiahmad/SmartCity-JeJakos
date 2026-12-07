@@ -59,7 +59,71 @@ function createSession(res, user) {
   res.cookie('refreshToken', refreshToken, refreshCookieOptions);
 }
 
+const GOOGLE_AVATAR_RE = /^https:\/\/lh\d+\.googleusercontent\.com\//i;
+
+function normalizeGooglePhoto(picture) {
+  if (typeof picture !== 'string') return null;
+  const trimmed = picture.trim();
+  // Google profile URLs can exceed users.photo_url VARCHAR(500).
+  if (!trimmed || trimmed.length > 500) return null;
+  return trimmed;
+}
+
+async function syncGoogleUser(profile) {
+  const email = profile.email.toLowerCase().trim();
+  const googleName = typeof profile.name === 'string' && profile.name.trim() ? profile.name.trim() : null;
+  const googlePhoto = normalizeGooglePhoto(profile.picture);
+
+  let user = await UserModel.findByEmail(email);
+  if (!user) {
+    const password_hash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
+    const userId = await UserModel.create({
+      email,
+      password_hash,
+      role: 'pencari',
+      name: googleName,
+      photo_url: googlePhoto,
+      is_verified: true,
+      is_approved: false,
+    });
+    user = await UserModel.findById(userId, true);
+    return { user, disabled: false };
+  }
+
+  if (user.deleted_at) {
+    return { user, disabled: true };
+  }
+
+  const profileUpdates = {};
+  if ((!user.name || !String(user.name).trim()) && googleName) {
+    profileUpdates.name = googleName;
+  }
+
+  const hasCustomPhoto = Boolean(user.photo_url) && !GOOGLE_AVATAR_RE.test(user.photo_url);
+  if (googlePhoto && !hasCustomPhoto && user.photo_url !== googlePhoto) {
+    profileUpdates.photo_url = googlePhoto;
+  }
+
+  let updated = false;
+  if (Object.keys(profileUpdates).length > 0) {
+    await UserModel.updateProfile(user.id, profileUpdates);
+    updated = true;
+  }
+
+  if (!user.is_verified && profile.email_verified) {
+    await UserModel.setVerified(user.id, true);
+    updated = true;
+  }
+
+  if (updated) {
+    user = await UserModel.findById(user.id, true);
+  }
+
+  return { user, disabled: false };
+}
+
 const authController = {
+  syncGoogleUser,
   async register(req, res, next) {
     try {
       const { email, password, name, phone } = req.body;
@@ -179,24 +243,9 @@ const authController = {
         return res.redirect(`${process.env.CLIENT_URL}/login?error=google`);
       }
 
-      const email = profile.email.toLowerCase().trim();
-      stage = 'mencari akun lokal';
-      let user = await UserModel.findByEmail(email);
-      if (!user) {
-        stage = 'membuat akun pencari';
-        const password_hash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
-        const userId = await UserModel.create({
-          email,
-          password_hash,
-          role: 'pencari',
-          name: profile.name || null,
-          // Google profile URLs can exceed users.photo_url VARCHAR(500).
-          photo_url: profile.picture?.length <= 500 ? profile.picture : null,
-          is_verified: true,
-          is_approved: false,
-        });
-        user = await UserModel.findById(userId, true);
-      } else if (user.deleted_at) {
+      stage = 'menyinkronkan akun lokal';
+      const { user, disabled } = await syncGoogleUser(profile);
+      if (disabled) {
         return res.redirect(`${process.env.CLIENT_URL}/login?error=account-disabled`);
       }
 
