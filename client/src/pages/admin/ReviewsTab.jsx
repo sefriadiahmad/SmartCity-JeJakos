@@ -1,9 +1,12 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useId } from 'react';
 import { Link } from 'react-router-dom';
-import { FiCheck, FiX, FiSearch, FiStar, FiSlash } from 'react-icons/fi';
+import { FiCheck, FiX, FiSearch, FiStar, FiSlash, FiTrash2 } from 'react-icons/fi';
 import api from '../../services/api';
+import AnimatedModal from '../../components/common/AnimatedModal';
 
 export default function ReviewsTab() {
+  const idPrefix = useId();
+
   const [reviews, setReviews] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -14,10 +17,11 @@ export default function ReviewsTab() {
   const [actionLoadingId, setActionLoadingId] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [feedback, setFeedback] = useState({ type: '', message: '' });
+  const [confirmAction, setConfirmAction] = useState(null); // { mode: 'moderate' | 'delete', review }
 
   const showFeedback = (type, message) => {
     setFeedback({ type, message });
-    setTimeout(() => setFeedback({ type: '', message: '' }), 4000);
+    window.setTimeout(() => setFeedback({ type: '', message: '' }), 4000);
   };
 
   useEffect(() => {
@@ -36,171 +40,448 @@ export default function ReviewsTab() {
           setTotal(res.data?.total || 0);
         }
       } catch (err) {
-        if (active) showFeedback('error', err.response?.data?.error || 'Gagal memuat daftar ulasan');
+        if (active) {
+          showFeedback('error', err.response?.data?.error || 'Gagal memuat daftar ulasan');
+        }
       } finally {
         if (active) setLoading(false);
       }
     }
     load();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [page, search, modFilter, refreshKey]);
 
-  const handleToggleModerate = async (review) => {
-    const nextMod = !review.is_moderated;
-    const confirmMsg = nextMod
-      ? `Tandai ulasan dari "${review.user_name}" sebagai konten yang dimoderasi (disembunyikan dari publik)?`
-      : `Buka moderasi ulasan ini agar tampil kembali secara publik?`;
-
-    if (!window.confirm(confirmMsg)) return;
-
+  const handleConfirm = async () => {
+    if (!confirmAction) return;
+    const { mode, review } = confirmAction;
     setActionLoadingId(review.id);
-    try {
-      const res = await api.put(`/admin/reviews/${review.id}/moderate`, { is_moderated: nextMod });
-      showFeedback('success', res.data?.message || 'Status moderasi ulasan berhasil diperbarui');
-      setRefreshKey((k) => k + 1);
-    } catch (err) {
-      showFeedback('error', err.response?.data?.error || 'Gagal memperbarui moderasi ulasan');
-    } finally {
-      setActionLoadingId(null);
-    }
-  };
 
-  const handleDeleteReview = async (review) => {
-    if (!window.confirm(`Hapus permanen ulasan dari "${review.user_name}" untuk kos "${review.kos_name}"? Tindakan ini tidak dapat dibatalkan.`)) return;
-
-    setActionLoadingId(review.id);
     try {
-      const res = await api.delete(`/admin/reviews/${review.id}`);
-      showFeedback('success', res.data?.message || 'Ulasan berhasil dihapus');
+      if (mode === 'moderate') {
+        const nextMod = !review.is_moderated;
+        const res = await api.put(`/admin/reviews/${review.id}/moderate`, {
+          is_moderated: nextMod,
+        });
+        showFeedback('success', res.data?.message || 'Status moderasi ulasan berhasil diperbarui');
+      } else {
+        const res = await api.delete(`/admin/reviews/${review.id}`);
+        showFeedback('success', res.data?.message || 'Ulasan berhasil dihapus');
+      }
       setRefreshKey((k) => k + 1);
+      setConfirmAction(null);
     } catch (err) {
-      showFeedback('error', err.response?.data?.error || 'Gagal menghapus ulasan');
+      showFeedback(
+        'error',
+        err.response?.data?.error ||
+          (mode === 'moderate' ? 'Gagal memperbarui moderasi ulasan' : 'Gagal menghapus ulasan')
+      );
     } finally {
       setActionLoadingId(null);
     }
   };
 
   return (
-    <div className="flex-1 bg-slate-50 py-8">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Moderasi Ulasan</h1>
-          <p className="text-sm text-slate-600 mt-1">Pantau dan moderasi ulasan pengguna terhadap properti kos</p>
-        </div>
+    <div className="flex-1 bg-[var(--jk-cream-50)] py-7 sm:py-8">
+      <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
+        <header>
+          <p className="jk-label text-[var(--jk-sage-700)]">Moderasi admin</p>
+          <h1 className="jk-display mt-1 text-[clamp(1.6rem,2vw+0.8rem,2.2rem)] font-semibold leading-tight text-[var(--jk-ink)]">
+            Moderasi Ulasan Penghuni
+          </h1>
+          <p className="mt-1 text-sm text-[var(--jk-muted)]">
+            Pantau keaslian ulasan pengguna serta sembunyikan atau hapus konten yang melanggar pedoman.
+          </p>
+        </header>
 
         {feedback.message && (
-          <div className={`p-4 rounded-2xl text-xs sm:text-sm font-medium border transition flex items-center gap-1.5 ${feedback.type === 'success' ? 'bg-emerald-50 text-emerald-900 border-emerald-200' : 'bg-red-50 text-red-900 border-red-200'}`}>
-            {feedback.type === 'success' ? <FiCheck className="w-4 h-4 text-emerald-600 shrink-0" /> : <FiX className="w-4 h-4 text-red-600 shrink-0" />}{feedback.message}
+          <div
+            role={feedback.type === 'error' ? 'alert' : 'status'}
+            className={`flex items-center gap-2 rounded-[14px] border p-4 text-xs font-semibold sm:text-sm ${
+              feedback.type === 'success'
+                ? 'border-[var(--jk-success-text)]/25 bg-[var(--jk-success-bg)] text-[var(--jk-success-text)]'
+                : 'border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] text-[var(--jk-danger-text)]'
+            }`}
+          >
+            {feedback.type === 'success' ? (
+              <FiCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <FiX className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+            <span>{feedback.message}</span>
           </div>
         )}
 
-        {/* Search & Filters */}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
-          <div className="flex-1 relative">
-            <input type="text" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Cari teks ulasan, nama penyewa, atau nama kos..." className="w-full px-3.5 py-2 pl-9 text-xs sm:text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500" />
-            <span className="absolute left-3 top-2.5 text-slate-400 text-xs"><FiSearch className="w-3.5 h-3.5" /></span>
+        {/* Filter Bar */}
+        <div className="jk-card flex flex-col items-stretch justify-between gap-3 p-4 md:flex-row md:items-center">
+          <div className="relative flex-1">
+            <label htmlFor={`${idPrefix}-search`} className="sr-only">
+              Cari teks ulasan, nama penyewa, atau kos
+            </label>
+            <FiSearch
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--jk-muted)]"
+              aria-hidden="true"
+            />
+            <input
+              id={`${idPrefix}-search`}
+              type="text"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Cari teks ulasan, nama penyewa, atau nama kos..."
+              className="min-h-10 w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] py-1.5 pl-9 pr-3 text-xs font-medium text-[var(--jk-ink)] placeholder:text-[var(--jk-muted)] sm:text-sm"
+            />
           </div>
+
           <div className="flex flex-wrap items-center gap-2">
-            <select value={modFilter} onChange={(e) => { setModFilter(e.target.value); setPage(1); }} className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            <select
+              aria-label="Filter status moderasi ulasan"
+              value={modFilter}
+              onChange={(e) => {
+                setModFilter(e.target.value);
+                setPage(1);
+              }}
+              className="min-h-10 rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3 py-1.5 text-xs font-semibold text-[var(--jk-ink)]"
+            >
               <option value="">Semua Status Moderasi</option>
               <option value="false">Normal (Tampil Publik)</option>
               <option value="true">Dimoderasi (Disembunyikan)</option>
             </select>
+
             {(search || modFilter) && (
-              <button type="button" onClick={() => { setSearch(''); setModFilter(''); setPage(1); }} className="px-2.5 py-2 text-xs text-slate-500 hover:text-slate-800 underline">Reset</button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setModFilter('');
+                  setPage(1);
+                }}
+                className="min-h-10 px-2 text-xs font-bold text-[var(--jk-danger-text)] underline-offset-4 hover:underline"
+              >
+                Reset
+              </button>
             )}
           </div>
         </div>
 
-        <div className="flex items-center justify-between text-xs text-slate-500 px-1">
-          <span>Menampilkan {reviews.length} dari {total} ulasan pengguna</span>
-        </div>
+        <p className="jk-tabular px-1 text-xs font-semibold text-[var(--jk-muted)]">
+          Menampilkan {reviews.length} dari {total} ulasan pengguna
+        </p>
 
-        {/* Table */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        {/* Table + Mobile Reflow Cards */}
+        <div className="jk-card overflow-hidden">
           {loading ? (
-            <div className="py-16 text-center text-slate-500 text-xs">
-              <div className="animate-spin rounded-full h-8 w-8 border-4 border-emerald-600 border-t-transparent mx-auto mb-3" />
-              Memuat daftar ulasan...
+            <div role="status" className="space-y-3 p-6">
+              <span className="sr-only">Memuat daftar ulasan...</span>
+              {[1, 2, 3, 4].map((i) => (
+                <div
+                  key={i}
+                  aria-hidden="true"
+                  className="h-16 animate-pulse rounded-[12px] bg-[var(--jk-cream-200)]"
+                />
+              ))}
             </div>
           ) : reviews.length === 0 ? (
-            <div className="py-16 text-center text-slate-500 text-xs">
-              <FiStar className="w-8 h-8 text-slate-300 mx-auto mb-1" />
-              <p className="font-semibold text-slate-700">Tidak ada ulasan ditemukan</p>
-              <p className="text-[11px] mt-0.5">Belum ada ulasan yang sesuai filter saat ini</p>
+            <div className="py-16 text-center">
+              <FiStar className="mx-auto mb-2 h-8 w-8 text-[var(--jk-sage-600)]" aria-hidden="true" />
+              <p className="text-sm font-bold text-[var(--jk-ink)]">Tidak ada ulasan ditemukan</p>
+              <p className="mt-0.5 text-xs text-[var(--jk-muted)]">
+                Belum ada ulasan yang sesuai filter saat ini.
+              </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/75 text-slate-600 font-semibold uppercase text-[10px] tracking-wider">
-                    <th className="py-3 px-4">Penyewa</th>
-                    <th className="py-3 px-4">Properti Kos</th>
-                    <th className="py-3 px-4">Rating</th>
-                    <th className="py-3 px-4">Isi Ulasan</th>
-                    <th className="py-3 px-4">Status Moderasi</th>
-                    <th className="py-3 px-4">Tanggal</th>
-                    <th className="py-3 px-4 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {reviews.map((rv) => (
-                    <tr key={rv.id} className="hover:bg-slate-50/50 transition">
-                      <td className="py-3 px-4">
-                        <p className="font-semibold text-slate-900">{rv.user_name}</p>
-                        <p className="text-slate-500 text-[11px]">{rv.user_email}</p>
-                      </td>
-                      <td className="py-3 px-4 font-medium text-emerald-800">
-                        <Link to={`/kos/${rv.kos_id}`} target="_blank" className="hover:underline">{rv.kos_name}</Link>
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className="inline-flex items-center gap-0.5 text-amber-400">
-                          {[1, 2, 3, 4, 5].map((s) => (
-                            <FiStar
-                              key={s}
-                              className={`w-3 h-3 ${s <= rv.rating ? 'fill-amber-400 text-amber-400' : 'text-slate-200'}`}
-                            />
-                          ))}
-                        </span>
-                        <span className="ml-1 text-slate-600 font-semibold">{rv.rating}/5</span>
-                      </td>
-                      <td className="py-3 px-4 text-slate-700 max-w-sm">
-                        <p className="line-clamp-2">{rv.content || <span className="italic text-slate-400">Tanpa ulasan teks</span>}</p>
-                      </td>
-                      <td className="py-3 px-4">
-                        {rv.is_moderated
-                          ? <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold text-[10px] bg-red-100 text-red-800"><FiSlash className="w-3 h-3" /> Dimoderasi</span>
-                          : <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold text-[10px] bg-emerald-100 text-emerald-800"><FiCheck className="w-3 h-3" /> Normal</span>}
-                      </td>
-                      <td className="py-3 px-4 text-slate-500 text-[11px] whitespace-nowrap">
-                        {rv.created_at ? new Date(rv.created_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '-'}
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-2">
-                          <button type="button" disabled={actionLoadingId === rv.id} onClick={() => handleToggleModerate(rv)} className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${rv.is_moderated ? 'border-emerald-300 text-emerald-700 hover:bg-emerald-50' : 'border-amber-300 text-amber-800 hover:bg-amber-50'}`}>
-                            {rv.is_moderated ? 'Buka Moderasi' : 'Tandai Melanggar'}
-                          </button>
-                          <button type="button" disabled={actionLoadingId === rv.id} onClick={() => handleDeleteReview(rv)} className="px-2.5 py-1 rounded-lg text-xs font-semibold border border-red-200 text-red-700 hover:bg-red-50 transition">Hapus</button>
-                        </div>
-                      </td>
+            <>
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="jk-table-header">
+                      <th className="px-4 py-3">Penyewa</th>
+                      <th className="px-4 py-3">Properti Kos</th>
+                      <th className="px-4 py-3">Rating &amp; Isi Ulasan</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Tanggal</th>
+                      <th className="px-4 py-3 text-right">Aksi</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--jk-cream-300)]">
+                    {reviews.map((rv) => (
+                      <tr key={rv.id} className="hover:bg-[var(--jk-sage-50)]">
+                        <td className="px-4 py-3">
+                          <p className="font-bold text-[var(--jk-ink)]">{rv.user_name}</p>
+                          <p className="text-[11px] text-[var(--jk-muted)]">{rv.user_email}</p>
+                        </td>
+                        <td className="px-4 py-3 font-semibold text-[var(--jk-sage-700)]">
+                          <Link
+                            to={`/kos/${rv.kos_id}`}
+                            target="_blank"
+                            className="underline-offset-4 hover:text-[var(--jk-ink)] hover:underline"
+                          >
+                            {rv.kos_name}
+                          </Link>
+                        </td>
+                        <td className="max-w-sm px-4 py-3">
+                          <div className="mb-1 flex items-center gap-1">
+                            {[1, 2, 3, 4, 5].map((s) => (
+                              <FiStar
+                                key={s}
+                                className={`h-3.5 w-3.5 ${
+                                  s <= rv.rating
+                                    ? 'fill-[var(--jk-warn-fill)] text-[var(--jk-warn-fill)]'
+                                    : 'text-[var(--jk-cream-300)]'
+                                }`}
+                                aria-hidden="true"
+                              />
+                            ))}
+                            <span className="jk-tabular ml-1 font-bold text-[var(--jk-ink)]">
+                              {rv.rating}/5
+                            </span>
+                          </div>
+                          <p className="line-clamp-2 text-[var(--jk-ink-body)]">
+                            {rv.content || (
+                              <span className="italic text-[var(--jk-muted)]">
+                                Tanpa ulasan teks
+                              </span>
+                            )}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3">
+                          {rv.is_moderated ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-danger-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-danger-text)]">
+                              <FiSlash className="h-3 w-3" aria-hidden="true" />
+                              <span>Dimoderasi</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-success-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-success-text)]">
+                              <FiCheck className="h-3 w-3" aria-hidden="true" />
+                              <span>Normal</span>
+                            </span>
+                          )}
+                        </td>
+                        <td className="jk-tabular whitespace-nowrap px-4 py-3 text-[var(--jk-muted)]">
+                          {rv.created_at
+                            ? new Date(rv.created_at).toLocaleDateString('id-ID', {
+                                day: 'numeric',
+                                month: 'short',
+                                year: 'numeric',
+                              })
+                            : '-'}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-right">
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              disabled={actionLoadingId === rv.id}
+                              onClick={() => setConfirmAction({ mode: 'moderate', review: rv })}
+                              className={`min-h-10 rounded-[10px] border px-3 py-1.5 text-xs font-bold transition-colors disabled:opacity-50 ${
+                                rv.is_moderated
+                                  ? 'border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] text-[var(--jk-ink)] hover:bg-[var(--jk-sage-200)]'
+                                  : 'border-[var(--jk-warn-fill)]/40 bg-[var(--jk-warn-bg)] text-[var(--jk-warn-text)]'
+                              }`}
+                            >
+                              {rv.is_moderated ? 'Buka Moderasi' : 'Sembunyikan'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={actionLoadingId === rv.id}
+                              onClick={() => setConfirmAction({ mode: 'delete', review: rv })}
+                              className="inline-flex min-h-10 items-center gap-1 rounded-[10px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] px-3 py-1.5 text-xs font-bold text-[var(--jk-danger-text)] disabled:opacity-50"
+                            >
+                              <FiTrash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Hapus</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile Cards */}
+              <div className="divide-y divide-[var(--jk-cream-300)] md:hidden">
+                {reviews.map((rv) => (
+                  <div key={rv.id} className="space-y-3 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold text-[var(--jk-ink)]">{rv.user_name}</p>
+                        <Link
+                          to={`/kos/${rv.kos_id}`}
+                          target="_blank"
+                          className="text-xs font-semibold text-[var(--jk-sage-700)] hover:underline"
+                        >
+                          {rv.kos_name}
+                        </Link>
+                      </div>
+                      {rv.is_moderated ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-danger-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-danger-text)]">
+                          <FiSlash className="h-3 w-3" aria-hidden="true" />
+                          <span>Dimoderasi</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-success-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-success-text)]">
+                          <FiCheck className="h-3 w-3" aria-hidden="true" />
+                          <span>Normal</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      {[1, 2, 3, 4, 5].map((s) => (
+                        <FiStar
+                          key={s}
+                          className={`h-3.5 w-3.5 ${
+                            s <= rv.rating
+                              ? 'fill-[var(--jk-warn-fill)] text-[var(--jk-warn-fill)]'
+                              : 'text-[var(--jk-cream-300)]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      ))}
+                      <span className="jk-tabular ml-1 text-xs font-bold text-[var(--jk-ink)]">
+                        {rv.rating}/5
+                      </span>
+                    </div>
+
+                    <p className="text-xs leading-relaxed text-[var(--jk-ink-body)]">
+                      {rv.content || 'Tanpa ulasan teks'}
+                    </p>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={actionLoadingId === rv.id}
+                        onClick={() => setConfirmAction({ mode: 'moderate', review: rv })}
+                        className="min-h-10 flex-1 rounded-[10px] border border-[var(--jk-warn-fill)]/40 bg-[var(--jk-warn-bg)] px-3 py-1.5 text-xs font-bold text-[var(--jk-warn-text)]"
+                      >
+                        {rv.is_moderated ? 'Buka Moderasi' : 'Sembunyikan'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={actionLoadingId === rv.id}
+                        onClick={() => setConfirmAction({ mode: 'delete', review: rv })}
+                        className="min-h-10 rounded-[10px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] px-3.5 py-1.5 text-xs font-bold text-[var(--jk-danger-text)]"
+                      >
+                        Hapus
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
           )}
 
           {totalPages > 1 && (
-            <div className="p-4 border-t border-slate-100 flex items-center justify-between text-xs">
-              <span className="text-slate-500">Halaman {page} dari {totalPages}</span>
+            <div className="flex items-center justify-between border-t border-[var(--jk-cream-300)] px-4 py-3.5 text-xs">
+              <span className="jk-tabular font-medium text-[var(--jk-muted)]">
+                Halaman {page} dari {totalPages}
+              </span>
               <div className="flex gap-2">
-                <button type="button" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50">Sebelumnya</button>
-                <button type="button" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50">Selanjutnya</button>
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="jk-btn-outline min-h-10 px-3 py-1.5 text-xs"
+                >
+                  Sebelumnya
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="jk-btn-outline min-h-10 px-3 py-1.5 text-xs"
+                >
+                  Selanjutnya
+                </button>
               </div>
             </div>
           )}
         </div>
       </div>
+
+      {/* Confirmation Modal */}
+      <AnimatedModal
+        isOpen={Boolean(confirmAction)}
+        onClose={() => {
+          if (!actionLoadingId) setConfirmAction(null);
+        }}
+        title={
+          confirmAction?.mode === 'delete'
+            ? 'Hapus Ulasan Permanen'
+            : confirmAction?.review?.is_moderated
+              ? 'Buka Moderasi Ulasan'
+              : 'Sembunyikan Ulasan'
+        }
+        subtitle={confirmAction?.review?.kos_name}
+        maxWidthClass="max-w-md"
+      >
+        {confirmAction && (
+          <div className="space-y-4">
+            <p className="text-sm leading-relaxed text-[var(--jk-ink-body)]">
+              {confirmAction.mode === 'delete' ? (
+                <>
+                  Yakin ingin menghapus permanen ulasan dari{' '}
+                  <strong className="font-bold text-[var(--jk-ink)]">
+                    {confirmAction.review.user_name}
+                  </strong>{' '}
+                  untuk kos{' '}
+                  <strong className="font-bold text-[var(--jk-ink)]">
+                    {confirmAction.review.kos_name}
+                  </strong>
+                  ? Tindakan ini tidak dapat dibatalkan.
+                </>
+              ) : confirmAction.review.is_moderated ? (
+                <>
+                  Buka moderasi ulasan dari{' '}
+                  <strong className="font-bold text-[var(--jk-ink)]">
+                    {confirmAction.review.user_name}
+                  </strong>{' '}
+                  agar tampil kembali secara publik?
+                </>
+              ) : (
+                <>
+                  Tandai ulasan dari{' '}
+                  <strong className="font-bold text-[var(--jk-ink)]">
+                    {confirmAction.review.user_name}
+                  </strong>{' '}
+                  sebagai konten yang dimoderasi (disembunyikan dari halaman publik)?
+                </>
+              )}
+            </p>
+
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--jk-cream-300)] pt-4">
+              <button
+                type="button"
+                disabled={Boolean(actionLoadingId)}
+                onClick={() => setConfirmAction(null)}
+                className="jk-btn-outline text-xs sm:text-sm"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(actionLoadingId)}
+                onClick={handleConfirm}
+                className={
+                  confirmAction.mode === 'delete'
+                    ? 'inline-flex min-h-11 items-center rounded-[12px] bg-[var(--jk-danger-fill)] px-4 py-2 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50 sm:text-sm'
+                    : 'jk-btn-primary text-xs sm:text-sm'
+                }
+              >
+                {actionLoadingId === confirmAction.review.id
+                  ? 'Memproses...'
+                  : confirmAction.mode === 'delete'
+                    ? 'Ya, Hapus Permanen'
+                    : confirmAction.review.is_moderated
+                      ? 'Ya, Tampilkan Kembali'
+                      : 'Ya, Sembunyikan'}
+              </button>
+            </div>
+          </div>
+        )}
+      </AnimatedModal>
     </div>
   );
 }

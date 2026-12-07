@@ -45,6 +45,7 @@ export default function ChatbotWidget({ defaultOpen = false }) {
   const location = useLocation();
   const shouldReduceMotion = useReducedMotion();
   const isKosDetailRoute = /^\/kos\/[^/]+/.test(location.pathname);
+  const isConversationsRoute = location.pathname.startsWith('/conversations');
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [fabSuppressed, setFabSuppressed] = useState(false);
   const [inputMessage, setInputMessage] = useState('');
@@ -219,7 +220,7 @@ export default function ChatbotWidget({ defaultOpen = false }) {
     <>
       {/* Floating launcher button without endless pulse loops (R-19); smart-hides over inline chatbot band */}
       <AnimatePresence>
-        {!isOpen && !fabSuppressed && (
+        {!isOpen && !fabSuppressed && !isConversationsRoute && (
           <motion.button
             ref={launcherRef}
             key="chatbot-launcher"

@@ -16,8 +16,13 @@ const AdminController = {
       const [[{ totalReviews }]] = await db.execute('SELECT COUNT(*) AS totalReviews FROM reviews');
       const [[{ totalRooms }]] = await db.execute('SELECT COUNT(*) AS totalRooms FROM rooms');
 
-      // Analytics breakdowns
-      const [usersByRole] = await db.execute('SELECT role, COUNT(*) AS count FROM users GROUP BY role');
+      // Analytics breakdowns (unapproved pemilik still operates as pencari until approved)
+      const [usersByRole] = await db.execute(
+        `SELECT CASE WHEN role = 'pemilik' AND is_approved = 0 THEN 'pencari' ELSE role END AS role,
+                COUNT(*) AS count
+         FROM users
+         GROUP BY CASE WHEN role = 'pemilik' AND is_approved = 0 THEN 'pencari' ELSE role END`
+      );
       const [kosByType] = await db.execute('SELECT type, COUNT(*) AS count FROM kos GROUP BY type');
       const [kosByDistrict] = await db.execute('SELECT COALESCE(district, \'Lainnya\') AS district, COUNT(*) AS count FROM kos GROUP BY district ORDER BY count DESC LIMIT 10');
       const [[{ availableRooms }]] = await db.execute('SELECT COUNT(*) AS availableRooms FROM rooms WHERE is_available = 1');

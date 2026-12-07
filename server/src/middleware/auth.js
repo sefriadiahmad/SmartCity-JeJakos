@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const UserModel = require('../models/user.model');
 
 const getToken = (req) => {
   const authHeader = req.headers.authorization;
@@ -13,7 +14,28 @@ const getToken = (req) => {
   return cookie?.substring('accessToken='.length);
 };
 
-const auth = (req, res, next) => {
+async function resolveSessionUser(decoded) {
+  if (!decoded?.id) return decoded;
+  try {
+    const dbUser = await UserModel.findById(decoded.id);
+    if (!dbUser) return decoded;
+    const isApproved = Boolean(dbUser.is_approved);
+    const partnerPending = dbUser.role === 'pemilik' && !isApproved;
+    const effectiveRole = partnerPending ? 'pencari' : dbUser.role;
+    return {
+      ...decoded,
+      email: dbUser.email,
+      role: effectiveRole,
+      dbRole: dbUser.role,
+      is_approved: isApproved,
+      partner_pending: partnerPending,
+    };
+  } catch {
+    return decoded;
+  }
+}
+
+const auth = async (req, res, next) => {
   const token = getToken(req);
   if (!token) {
     return res.status(401).json({ error: 'Akses ditolak. Token tidak disediakan' });
@@ -21,21 +43,22 @@ const auth = (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = decoded;
+    req.user = await resolveSessionUser(decoded);
     next();
   } catch (err) {
     next(err);
   }
 };
 
-auth.optional = (req, res, next) => {
+auth.optional = async (req, res, next) => {
   const token = getToken(req);
   if (!token) {
     return next();
   }
 
   try {
-    req.user = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    req.user = await resolveSessionUser(decoded);
   } catch {
     // ignore invalid token for optional auth
   }

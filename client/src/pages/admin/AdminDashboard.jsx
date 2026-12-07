@@ -1,12 +1,49 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { FiCheck, FiClock, FiStar } from 'react-icons/fi';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line, Legend } from 'recharts';
+import {
+  FiCheck,
+  FiCheckCircle,
+  FiChevronRight,
+  FiClock,
+  FiHome,
+  FiShield,
+  FiStar,
+  FiUsers,
+} from 'react-icons/fi';
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+  LineChart,
+  Line,
+  Legend,
+} from 'recharts';
 import useAuth from '../../hooks/useAuth';
 import api from '../../services/api';
 
-const COLORS = ['#1f6b58', '#4a7c9b', '#c9784a', '#d4860b', '#b84c4c'];
-const TYPE_COLORS = { putra: '#1f6b58', putri: '#c9784a', campur: '#18352f' };
+const ROLE_COLORS = ['#465E37', '#7E4F29', '#5E7A4B', '#9E6B3E', '#354929'];
+const TYPE_COLORS = { putra: '#465E37', putri: '#7E4F29', campur: '#2E2218' };
+
+const CHART_TOOLTIP_STYLE = {
+  backgroundColor: '#FBF7F0',
+  border: '1px solid #8A7960',
+  borderRadius: '10px',
+  color: '#2E2218',
+  fontSize: '12px',
+};
+
+const AXIS_TICK = {
+  fill: '#4F5E46',
+  fontSize: 11,
+  fontFamily: 'Plus Jakarta Sans, sans-serif',
+};
 
 function formatMonth(ym) {
   const [y, m] = ym.split('-');
@@ -19,36 +56,69 @@ export default function AdminDashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
-
-  const loadDashboard = useCallback(() => {
-    setLoading(true);
-    setLoadError(false);
-    api.get('/admin/dashboard')
-      .then((res) => setData(res.data))
-      .catch(() => setLoadError(true))
-      .finally(() => setLoading(false));
-  }, []);
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
-    loadDashboard();
-  }, [loadDashboard]);
+    let active = true;
+    api
+      .get('/admin/dashboard')
+      .then((res) => {
+        if (!active) return;
+        setData(res.data);
+        setLoadError(false);
+      })
+      .catch(() => {
+        if (active) setLoadError(true);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [retryTick]);
+
+  const handleRetry = () => {
+    setLoading(true);
+    setLoadError(false);
+    setRetryTick((t) => t + 1);
+  };
 
   if (loading) {
     return (
-      <div className="flex-1 bg-[var(--jk-surface)] py-20 flex justify-center">
-        <div className="animate-spin rounded-full h-8 w-8 border-4 border-[#1f6b58] border-t-transparent" />
+      <div
+        role="status"
+        aria-label="Memuat ringkasan admin"
+        className="flex-1 bg-[var(--jk-cream-50)] py-8"
+      >
+        <span className="sr-only">Memuat ringkasan admin...</span>
+        <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8" aria-hidden="true">
+          <div className="h-10 w-72 animate-pulse rounded-[10px] bg-[var(--jk-cream-200)]" />
+          <div className="h-28 animate-pulse rounded-[18px] bg-[var(--jk-sage-100)]" />
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
+            {[1, 2, 3, 4, 5, 6].map((i) => (
+              <div key={i} className="h-24 animate-pulse rounded-[14px] bg-[var(--jk-cream-200)]" />
+            ))}
+          </div>
+        </div>
       </div>
     );
   }
 
   if (!data) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-[var(--jk-surface)] py-20 text-center text-sm text-[#60736d]">
-        <p>{loadError ? 'Gagal memuat data ringkasan.' : 'Data ringkasan belum tersedia.'}</p>
-        {loadError && <button type="button" onClick={loadDashboard} className="min-h-11 rounded-xl bg-[#1f6b58] px-4 py-2 font-bold text-white hover:bg-[#18352f]">Coba lagi</button>}
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-[var(--jk-cream-50)] px-4 py-20 text-center text-sm text-[var(--jk-muted)]">
+        <p>{loadError ? 'Gagal memuat data ringkasan admin.' : 'Data ringkasan belum tersedia.'}</p>
+        {loadError && (
+          <button type="button" onClick={handleRetry} className="jk-btn-primary text-sm">
+            Coba Lagi
+          </button>
+        )}
       </div>
     );
   }
+
+  const pendingTotal = Number(data.pendingOwners || 0) + Number(data.pendingKos || 0);
 
   const statCards = [
     { label: 'Total Pengguna', value: data.totalUsers, sub: 'Pemilik, pencari, admin', to: '/admin/users', warn: false },
@@ -59,7 +129,6 @@ export default function AdminDashboard() {
     { label: 'Ulasan', value: data.totalReviews, sub: 'Moderasi konten', to: '/admin/reviews', warn: false },
   ];
 
-  // Build trend data — merge monthlyUsers + monthlyKos
   const monthSet = new Set();
   (data.monthlyUsers || []).forEach((r) => monthSet.add(r.month));
   (data.monthlyKos || []).forEach((r) => monthSet.add(r.month));
@@ -72,154 +141,283 @@ export default function AdminDashboard() {
   const kosByType = (data.kosByType || []).map((r) => ({ name: r.type, value: Number(r.count) }));
   const usersByRole = (data.usersByRole || []).map((r) => ({ name: r.role, value: Number(r.count) }));
   const kosByDistrict = (data.kosByDistrict || []).map((r) => ({ name: r.district, value: Number(r.count) }));
-  const ratingDist = (data.ratingDist || []).map((r) => ({ name: `${r.rating}★`, value: Number(r.count) }));
+  const ratingDist = (data.ratingDist || []).map((r) => ({ name: `${r.rating} Bintang`, value: Number(r.count) }));
 
   const roomsPie = [
-    { name: 'Tersedia', value: data.availableRooms || 0 },
-    { name: 'Terisi', value: data.occupiedRooms || 0 },
+    { name: 'Tersedia', value: data.availableRooms || 0, fill: '#465E37' },
+    { name: 'Terisi', value: data.occupiedRooms || 0, fill: '#DDD0B8' },
   ];
 
   const roleLabels = { admin: 'Admin', pemilik: 'Pemilik', pencari: 'Pencari' };
 
   return (
-    <div className="flex-1 bg-[#f5f7f3] py-8">
-      <div className="mx-auto max-w-7xl space-y-8 px-4 sm:px-6 lg:px-8">
+    <div className="flex-1 bg-[var(--jk-cream-50)] py-7 sm:py-8">
+      <div className="mx-auto max-w-7xl space-y-7 px-4 sm:px-6 lg:px-8">
         {/* Welcome Header */}
-        <div>
-          <div className="flex items-center gap-2 mb-2">
-            <span className="px-2.5 py-0.5 text-xs font-bold uppercase rounded-full bg-[#e6eee9] text-[#1f6b58] border border-[#b9d5c7]">
-              Panel Admin
-            </span>
-          </div>
-          <p className="jk-label mb-2">Pusat kendali platform</p><h1 className="font-[family-name:var(--font-display)] text-3xl text-[#18352f] sm:text-4xl">
+        <header className="space-y-1.5">
+          <p className="jk-label text-[var(--jk-sage-700)]">Pusat kendali platform</p>
+          <h1 className="jk-display text-[clamp(1.7rem,2.4vw+0.8rem,2.4rem)] font-semibold leading-tight text-[var(--jk-ink)]">
             Selamat Datang Kembali, {user?.name || 'Admin'}
           </h1>
-          <p className="text-xs sm:text-sm text-[#60736d] mt-1">
-            Berikut ringkasan platform JeJakos Jambi saat ini. Kelola pengguna, kos, kamar, dan ulasan melalui menu sidebar.
+          <p className="text-sm text-[var(--jk-muted)]">
+            Kelola antrean verifikasi pemilik kos, persetujuan properti baru, kamar, dan moderasi ulasan di JeJakos Jambi.
           </p>
-        </div>
+        </header>
 
-        {/* Stats Cards */}
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+        {/* Primary Decision Block: Moderation Queue */}
+        <section
+          aria-label="Antrean moderasi hari ini"
+          className="rounded-[18px] border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] p-5 sm:p-6"
+        >
+          <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+            <div className="space-y-1.5">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
+                  pendingTotal > 0
+                    ? 'bg-[var(--jk-warn-bg)] text-[var(--jk-warn-text)]'
+                    : 'bg-[var(--jk-success-bg)] text-[var(--jk-success-text)]'
+                }`}
+              >
+                {pendingTotal > 0 ? (
+                  <>
+                    <FiShield className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Antrean moderasi aktif</span>
+                  </>
+                ) : (
+                  <>
+                    <FiCheckCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Seluruh antrean sudah terverifikasi</span>
+                  </>
+                )}
+              </span>
+
+              <h2 className="jk-display text-xl font-semibold text-[var(--jk-ink)] sm:text-2xl">
+                {pendingTotal > 0 ? (
+                  <>
+                    <span className="jk-tabular text-[var(--jk-wood-500)]">
+                      {data.pendingOwners}
+                    </span>{' '}
+                    pemilik kos dan{' '}
+                    <span className="jk-tabular text-[var(--jk-wood-500)]">{data.pendingKos}</span>{' '}
+                    properti baru menunggu verifikasi
+                  </>
+                ) : (
+                  'Semua akun pemilik dan listing kos dalam kondisi terverifikasi'
+                )}
+              </h2>
+              <p className="text-sm text-[var(--jk-ink-body)]">
+                Verifikasi properti dan pemilik membantu menjaga kualitas informasi kos bagi pencari hunian di Provinsi Jambi.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Link to="/admin/users" className="jk-btn-primary text-sm">
+                <FiUsers className="h-4 w-4" aria-hidden="true" />
+                <span>Verifikasi Pemilik ({data.pendingOwners})</span>
+              </Link>
+              <Link to="/admin/kos" className="jk-btn-outline bg-[var(--jk-cream-50)] text-sm">
+                <FiHome className="h-4 w-4 text-[var(--jk-sage-700)]" aria-hidden="true" />
+                <span>Verifikasi Kos ({data.pendingKos})</span>
+              </Link>
+            </div>
+          </div>
+        </section>
+
+        {/* Platform KPI Strip */}
+        <section
+          aria-label="Ringkasan statistik platform"
+          className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6"
+        >
           {statCards.map((c) => (
             <Link
               key={c.label}
               to={c.to}
-              className={`jk-card jk-card-interactive p-4 ${c.warn ? 'border-[#e7c68a] bg-[var(--jk-rating-bg)]' : ''}`}
+              className={`jk-card jk-card-interactive p-4 ${
+                c.warn ? 'border-[var(--jk-warn-fill)]/45 bg-[var(--jk-warn-bg)]' : ''
+              }`}
             >
-              <p className={`text-[11px] font-semibold uppercase tracking-wider ${c.warn ? 'text-[var(--jk-rating)]' : 'text-[#60736d]'}`}>{c.label}</p>
-              <p className={`text-xl font-bold mt-1 ${c.warn ? 'text-[var(--jk-rating)]' : 'text-[#18352f]'}`}>{c.value}</p>
-              <p className={`text-[10px] mt-0.5 ${c.warn ? 'text-[var(--jk-rating)]' : 'text-[#60736d]'}`}>{c.sub}</p>
+              <p
+                className={`text-[11px] font-bold uppercase tracking-wider ${
+                  c.warn ? 'text-[var(--jk-warn-text)]' : 'text-[var(--jk-muted)]'
+                }`}
+              >
+                {c.label}
+              </p>
+              <p
+                className={`jk-tabular mt-1.5 text-2xl font-extrabold ${
+                  c.warn ? 'text-[var(--jk-warn-text)]' : 'text-[var(--jk-ink)]'
+                }`}
+              >
+                {c.value}
+              </p>
+              <p className="mt-0.5 text-xs text-[var(--jk-muted)]">{c.sub}</p>
             </Link>
           ))}
-        </div>
+        </section>
 
-        {/* Charts Row 1: Trend + Kos by Type */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Trend Chart */}
-          <div className="lg:col-span-2 jk-chart-card">
-            <h3 className="text-sm font-bold text-[#18352f] mb-4">Tren Pendaftaran (6 Bulan Terakhir)</h3>
+        {/* Charts Row 1 */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <div className="jk-chart-card lg:col-span-2">
+            <h2 className="jk-display mb-4 text-lg font-semibold text-[var(--jk-ink)]">
+              Tren pertumbuhan pengguna dan kos (6 bulan)
+            </h2>
             {trendData.length > 0 ? (
               <ResponsiveContainer width="100%" height={240}>
                 <LineChart data={trendData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                  <Tooltip contentStyle={{ fontSize: 12, borderRadius: 12 }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#DDD0B8" />
+                  <XAxis dataKey="month" tick={AXIS_TICK} />
+                  <YAxis allowDecimals={false} tick={AXIS_TICK} />
+                  <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
-                  <Line type="monotone" dataKey="pengguna" name="Pengguna Baru" stroke="var(--jk-chart-1)" strokeWidth={2} dot={{ r: 4 }} />
-                  <Line type="monotone" dataKey="kos" name="Kos Baru" stroke="var(--jk-chart-4)" strokeWidth={2} dot={{ r: 4 }} />
+                  <Line
+                    type="monotone"
+                    dataKey="pengguna"
+                    name="Pengguna Baru"
+                    stroke="var(--jk-chart-1)"
+                    strokeWidth={2}
+                    dot={{ r: 4, fill: '#465E37' }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="kos"
+                    name="Kos Baru"
+                    stroke="var(--jk-chart-2)"
+                    strokeWidth={2}
+                    dot={{ r: 4, fill: '#7E4F29' }}
+                  />
                 </LineChart>
               </ResponsiveContainer>
             ) : (
-              <p className="text-xs text-[#60736d] py-12 text-center">Belum ada data tren</p>
+              <div className="flex h-[240px] items-center justify-center rounded-[12px] border border-dashed border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] text-xs font-medium text-[var(--jk-muted)]">
+                Belum ada data tren pendaftaran
+              </div>
             )}
           </div>
 
-          {/* Kos by Type Pie */}
           <div className="jk-chart-card">
-            <h3 className="text-sm font-bold text-[#18352f] mb-4">Kos berdasarkan Tipe</h3>
+            <h2 className="jk-display mb-4 text-lg font-semibold text-[var(--jk-ink)]">
+              Sebaran tipe kos
+            </h2>
             {kosByType.length > 0 ? (
               <ResponsiveContainer width="100%" height={240}>
                 <PieChart>
-                  <Pie data={kosByType} cx="50%" cy="50%" innerRadius={50} outerRadius={80} paddingAngle={3} dataKey="value" label={({ name, value }) => `${name} (${value})`} labelLine={false}>
+                  <Pie
+                    data={kosByType}
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={48}
+                    outerRadius={78}
+                    paddingAngle={3}
+                    dataKey="value"
+                    label={({ name, value }) => `${name} (${value})`}
+                    labelLine={false}
+                  >
                     {kosByType.map((entry) => (
-                      <Cell key={entry.name} fill={TYPE_COLORS[entry.name] || '#94a3b8'} />
+                      <Cell key={entry.name} fill={TYPE_COLORS[entry.name] || '#8A7960'} />
                     ))}
                   </Pie>
-                  <Tooltip contentStyle={{ fontSize: 12, borderRadius: 12 }} />
+                  <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                 </PieChart>
               </ResponsiveContainer>
             ) : (
-              <p className="text-xs text-[#60736d] py-12 text-center">Belum ada data</p>
+              <div className="flex h-[240px] items-center justify-center rounded-[12px] border border-dashed border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] text-xs font-medium text-[var(--jk-muted)]">
+                Belum ada data kos
+              </div>
             )}
           </div>
         </div>
 
-        {/* Charts Row 2: Users by Role + Rooms + Rating Distribution */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {/* Users by Role */}
+        {/* Charts Row 2 */}
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
           <div className="jk-chart-card">
-            <h3 className="text-sm font-bold text-[#18352f] mb-4">Pengguna berdasarkan Role</h3>
+            <h2 className="jk-display mb-4 text-lg font-semibold text-[var(--jk-ink)]">
+              Pengguna per peran
+            </h2>
             {usersByRole.length > 0 ? (
               <ResponsiveContainer width="100%" height={200}>
                 <PieChart>
-                  <Pie data={usersByRole} cx="50%" cy="50%" outerRadius={70} dataKey="value" label={({ name, value }) => `${roleLabels[name] || name} (${value})`} labelLine={false}>
-                    {usersByRole.map((_, i) => (
-                      <Cell key={i} fill={COLORS[i % COLORS.length]} />
+                  <Pie
+                    data={usersByRole}
+                    cx="50%"
+                    cy="50%"
+                    outerRadius={70}
+                    dataKey="value"
+                    label={({ name, value }) => `${roleLabels[name] || name} (${value})`}
+                    labelLine={false}
+                  >
+                    {usersByRole.map((item, i) => (
+                      <Cell key={item.name} fill={ROLE_COLORS[i % ROLE_COLORS.length]} />
                     ))}
                   </Pie>
-                  <Tooltip contentStyle={{ fontSize: 12, borderRadius: 12 }} />
+                  <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                 </PieChart>
               </ResponsiveContainer>
             ) : (
-              <p className="text-xs text-[#60736d] py-12 text-center">Belum ada data</p>
+              <div className="flex h-[200px] items-center justify-center rounded-[12px] border border-dashed border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] text-xs font-medium text-[var(--jk-muted)]">
+                Belum ada data pengguna
+              </div>
             )}
           </div>
 
-          {/* Room Availability */}
           <div className="jk-chart-card">
-            <h3 className="text-sm font-bold text-[#18352f] mb-4">Ketersediaan Kamar</h3>
+            <h2 className="jk-display mb-4 text-lg font-semibold text-[var(--jk-ink)]">
+              Ketersediaan kamar
+            </h2>
             <ResponsiveContainer width="100%" height={200}>
               <PieChart>
-                <Pie data={roomsPie} cx="50%" cy="50%" innerRadius={45} outerRadius={70} dataKey="value" label={({ name, value }) => `${name} (${value})`} labelLine={false}>
-                  <Cell fill="var(--jk-chart-1)" />
-                  <Cell fill="var(--jk-border)" />
+                <Pie
+                  data={roomsPie}
+                  cx="50%"
+                  cy="50%"
+                  innerRadius={44}
+                  outerRadius={70}
+                  dataKey="value"
+                  label={({ name, value }) => `${name} (${value})`}
+                  labelLine={false}
+                >
+                  {roomsPie.map((entry) => (
+                    <Cell key={entry.name} fill={entry.fill} />
+                  ))}
                 </Pie>
-                <Tooltip contentStyle={{ fontSize: 12, borderRadius: 12 }} />
+                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
               </PieChart>
             </ResponsiveContainer>
           </div>
 
-          {/* Rating Distribution */}
           <div className="jk-chart-card">
-            <h3 className="text-sm font-bold text-[#18352f] mb-4">Distribusi Rating Ulasan</h3>
+            <h2 className="jk-display mb-4 text-lg font-semibold text-[var(--jk-ink)]">
+              Distribusi rating ulasan
+            </h2>
             {ratingDist.length > 0 ? (
               <ResponsiveContainer width="100%" height={200}>
                 <BarChart data={ratingDist}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                  <Tooltip contentStyle={{ fontSize: 12, borderRadius: 12 }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#DDD0B8" />
+                  <XAxis dataKey="name" tick={AXIS_TICK} />
+                  <YAxis allowDecimals={false} tick={AXIS_TICK} />
+                  <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                   <Bar dataKey="value" name="Jumlah" fill="var(--jk-chart-2)" radius={[6, 6, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             ) : (
-              <p className="text-xs text-[#60736d] py-12 text-center">Belum ada ulasan</p>
+              <div className="flex h-[200px] items-center justify-center rounded-[12px] border border-dashed border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] text-xs font-medium text-[var(--jk-muted)]">
+                Belum ada ulasan tercatat
+              </div>
             )}
           </div>
         </div>
 
-        {/* Kos by District Bar Chart */}
+        {/* Kos by District */}
         {kosByDistrict.length > 0 && (
           <div className="jk-chart-card">
-            <h3 className="text-sm font-bold text-[#18352f] mb-4">Kos berdasarkan Kecamatan (Top 10)</h3>
+            <h2 className="jk-display mb-4 text-lg font-semibold text-[var(--jk-ink)]">
+              Sebaran kos berdasarkan kecamatan (Top 10)
+            </h2>
             <ResponsiveContainer width="100%" height={260}>
               <BarChart data={kosByDistrict} layout="vertical">
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
-                <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={120} />
-                <Tooltip contentStyle={{ fontSize: 12, borderRadius: 12 }} />
+                <CartesianGrid strokeDasharray="3 3" stroke="#DDD0B8" />
+                <XAxis type="number" allowDecimals={false} tick={AXIS_TICK} />
+                <YAxis type="category" dataKey="name" tick={AXIS_TICK} width={130} />
+                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                 <Bar dataKey="value" name="Jumlah Kos" fill="var(--jk-chart-1)" radius={[0, 6, 6, 0]} />
               </BarChart>
             </ResponsiveContainer>
@@ -227,42 +425,87 @@ export default function AdminDashboard() {
         )}
 
         {/* Preview Tables */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* Latest Users */}
-          <div className="jk-chart-card overflow-hidden p-0">
-            <div className="px-5 py-4 border-b border-[#dce7e1] flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[#18352f]">Pengguna Terbaru</h3>
-              <Link to="/admin/users" className="text-xs font-semibold text-[#1f6b58] hover:underline">Lihat Semua →</Link>
+          <div className="jk-card overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[var(--jk-cream-300)] px-5 py-4">
+              <h2 className="jk-display text-lg font-semibold text-[var(--jk-ink)]">
+                Pengguna terbaru
+              </h2>
+              <Link
+                to="/admin/users"
+                className="inline-flex min-h-9 items-center gap-1 text-xs font-bold text-[var(--jk-sage-700)] underline-offset-4 hover:text-[var(--jk-ink)] hover:underline"
+              >
+                <span>Lihat Semua</span>
+                <FiChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
                   <tr className="jk-table-header">
-                    <th className="py-2.5 px-4 text-left">Nama</th>
-                    <th className="py-2.5 px-4 text-left">Role</th>
-                    <th className="py-2.5 px-4 text-left">Status</th>
-                    <th className="py-2.5 px-4 text-left">Terdaftar</th>
+                    <th className="px-4 py-3 text-left">Nama</th>
+                    <th className="px-4 py-3 text-left">Peran</th>
+                    <th className="px-4 py-3 text-left">Status</th>
+                    <th className="px-4 py-3 text-left">Terdaftar</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#dce7e1]">
+                <tbody className="divide-y divide-[var(--jk-cream-300)]">
                   {(data.latestUsers || []).map((u) => (
-                    <tr key={u.id} className="hover:bg-slate-50/50">
-                      <td className="py-2.5 px-4">
-                        <p className="font-semibold text-[#18352f]">{u.name || 'Tanpa Nama'}</p>
-                        <p className="text-[10px] text-[#60736d]">{u.email}</p>
+                    <tr key={u.id} className="hover:bg-[var(--jk-sage-50)]">
+                      <td className="px-4 py-3">
+                        <p className="font-bold text-[var(--jk-ink)]">{u.name || 'Tanpa Nama'}</p>
+                        <p className="text-[11px] text-[var(--jk-muted)]">{u.email}</p>
                       </td>
-                      <td className="py-2.5 px-4">
-                        <span className={`px-1.5 py-0.5 rounded-full font-bold text-[10px] uppercase ${u.role === 'admin' ? 'bg-[#f5efe4] text-[#c9784a]' : u.role === 'pemilik' ? 'bg-[#e6eee9] text-[#1f6b58]' : 'bg-[#e6eee9] text-[#31564c]'}`}>{u.role}</span>
+                      <td className="px-4 py-3">
+                        {u.role === 'pemilik' && !u.is_approved ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-block rounded-full bg-[var(--jk-cream-100)] px-2.5 py-0.5 text-[11px] font-bold uppercase text-[var(--jk-ink-body)]">
+                              pencari
+                            </span>
+                            <span className="text-[10px] font-semibold text-[var(--jk-wood-500)]">
+                              Calon Pemilik
+                            </span>
+                          </div>
+                        ) : (
+                          <span
+                            className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase ${
+                              u.role === 'admin'
+                                ? 'bg-[var(--jk-cream-200)] text-[var(--jk-wood-600)]'
+                                : u.role === 'pemilik'
+                                  ? 'bg-[var(--jk-sage-100)] text-[var(--jk-sage-700)]'
+                                  : 'bg-[var(--jk-cream-100)] text-[var(--jk-ink-body)]'
+                            }`}
+                          >
+                            {u.role}
+                          </span>
+                        )}
                       </td>
-                      <td className="py-2.5 px-4">
+                      <td className="px-4 py-3">
                         {u.role === 'pemilik' ? (
-                          u.is_approved
-                            ? <span className="inline-flex items-center gap-1 text-[#1f6b58] font-medium text-[10px]"><FiCheck className="w-3 h-3" /> Disetujui</span>
-                            : <span className="inline-flex items-center gap-1 text-[var(--jk-rating)] font-medium text-[10px]"><FiClock className="w-3 h-3" /> Pending</span>
-                        ) : <span className="text-[#60736d] text-[10px]">—</span>}
+                          u.is_approved ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--jk-success-text)]">
+                              <FiCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Disetujui</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--jk-warn-text)]">
+                              <FiClock className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Menunggu</span>
+                            </span>
+                          )
+                        ) : (
+                          <span className="text-xs text-[var(--jk-muted)]">-</span>
+                        )}
                       </td>
-                      <td className="py-2.5 px-4 text-[#60736d] text-[10px] whitespace-nowrap">
-                        {u.created_at ? new Date(u.created_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '-'}
+                      <td className="jk-tabular whitespace-nowrap px-4 py-3 text-[var(--jk-muted)]">
+                        {u.created_at
+                          ? new Date(u.created_at).toLocaleDateString('id-ID', {
+                              day: 'numeric',
+                              month: 'short',
+                              year: 'numeric',
+                            })
+                          : '-'}
                       </td>
                     </tr>
                   ))}
@@ -272,35 +515,67 @@ export default function AdminDashboard() {
           </div>
 
           {/* Latest Kos */}
-          <div className="jk-chart-card overflow-hidden p-0">
-            <div className="px-5 py-4 border-b border-[#dce7e1] flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[#18352f]">Kos Terbaru</h3>
-              <Link to="/admin/kos" className="text-xs font-semibold text-[#1f6b58] hover:underline">Lihat Semua →</Link>
+          <div className="jk-card overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[var(--jk-cream-300)] px-5 py-4">
+              <h2 className="jk-display text-lg font-semibold text-[var(--jk-ink)]">
+                Kos terbaru
+              </h2>
+              <Link
+                to="/admin/kos"
+                className="inline-flex min-h-9 items-center gap-1 text-xs font-bold text-[var(--jk-sage-700)] underline-offset-4 hover:text-[var(--jk-ink)] hover:underline"
+              >
+                <span>Lihat Semua</span>
+                <FiChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
                   <tr className="jk-table-header">
-                    <th className="py-2.5 px-4 text-left">Nama Kos</th>
-                    <th className="py-2.5 px-4 text-left">Tipe</th>
-                    <th className="py-2.5 px-4 text-left">Kecamatan</th>
-                    <th className="py-2.5 px-4 text-left">Verifikasi</th>
+                    <th className="px-4 py-3 text-left">Nama Kos</th>
+                    <th className="px-4 py-3 text-left">Tipe</th>
+                    <th className="px-4 py-3 text-left">Kecamatan</th>
+                    <th className="px-4 py-3 text-left">Verifikasi</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#dce7e1]">
+                <tbody className="divide-y divide-[var(--jk-cream-300)]">
                   {(data.latestKos || []).map((k) => (
-                    <tr key={k.id} className="hover:bg-slate-50/50">
-                      <td className="py-2.5 px-4">
-                        <Link to={`/kos/${k.id}`} target="_blank" className="font-semibold text-[#18352f] hover:text-[#1f6b58]">{k.name}</Link>
+                    <tr key={k.id} className="hover:bg-[var(--jk-sage-50)]">
+                      <td className="px-4 py-3">
+                        <Link
+                          to={`/kos/${k.id}`}
+                          target="_blank"
+                          className="font-bold text-[var(--jk-ink)] underline-offset-4 hover:text-[var(--jk-wood-500)] hover:underline"
+                        >
+                          {k.name}
+                        </Link>
                       </td>
-                      <td className="py-2.5 px-4">
-                        <span className={`px-1.5 py-0.5 rounded-full font-bold text-[10px] uppercase ${k.type === 'putra' ? 'bg-[#e6eee9] text-[#1f6b58]' : k.type === 'putri' ? 'bg-[#f5efe4] text-[#c9784a]' : 'bg-[#e6eee9] text-[#18352f]'}`}>{k.type}</span>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase ${
+                            k.type === 'putra'
+                              ? 'bg-[var(--jk-sage-100)] text-[var(--jk-sage-700)]'
+                              : k.type === 'putri'
+                                ? 'bg-[var(--jk-cream-200)] text-[var(--jk-wood-600)]'
+                                : 'bg-[var(--jk-cream-100)] text-[var(--jk-ink)]'
+                          }`}
+                        >
+                          {k.type}
+                        </span>
                       </td>
-                      <td className="py-2.5 px-4 text-[#60736d]">{k.district || '-'}</td>
-                      <td className="py-2.5 px-4">
-                        {k.is_approved
-                          ? <span className="inline-flex items-center gap-1 text-[#1f6b58] font-medium text-[10px]"><FiCheck className="w-3 h-3" /> Terverifikasi</span>
-                          : <span className="inline-flex items-center gap-1 text-[var(--jk-rating)] font-medium text-[10px]"><FiClock className="w-3 h-3" /> Menunggu</span>}
+                      <td className="px-4 py-3 text-[var(--jk-muted)]">{k.district || '-'}</td>
+                      <td className="px-4 py-3">
+                        {k.is_approved ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--jk-success-text)]">
+                            <FiCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Terverifikasi</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--jk-warn-text)]">
+                            <FiClock className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Menunggu</span>
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -311,40 +586,66 @@ export default function AdminDashboard() {
         </div>
 
         {/* Latest Reviews */}
-          <div className="jk-chart-card overflow-hidden p-0">
-          <div className="px-5 py-4 border-b border-[#dce7e1] flex items-center justify-between">
-            <h3 className="text-sm font-bold text-[#18352f]">Ulasan Terbaru</h3>
-            <Link to="/admin/reviews" className="text-xs font-semibold text-[#1f6b58] hover:underline">Lihat Semua →</Link>
+        <div className="jk-card overflow-hidden">
+          <div className="flex items-center justify-between border-b border-[var(--jk-cream-300)] px-5 py-4">
+            <h2 className="jk-display text-lg font-semibold text-[var(--jk-ink)]">
+              Ulasan terbaru
+            </h2>
+            <Link
+              to="/admin/reviews"
+              className="inline-flex min-h-9 items-center gap-1 text-xs font-bold text-[var(--jk-sage-700)] underline-offset-4 hover:text-[var(--jk-ink)] hover:underline"
+            >
+              <span>Lihat Semua</span>
+              <FiChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
-                <tr className="bg-[#f5f7f3] text-[#60736d] text-[10px] font-semibold uppercase tracking-wider">
-                  <th className="py-2.5 px-4 text-left">Penyewa</th>
-                  <th className="py-2.5 px-4 text-left">Kos</th>
-                  <th className="py-2.5 px-4 text-left">Rating</th>
-                  <th className="py-2.5 px-4 text-left">Ulasan</th>
-                  <th className="py-2.5 px-4 text-left">Tanggal</th>
+                <tr className="jk-table-header">
+                  <th className="px-4 py-3 text-left">Penyewa</th>
+                  <th className="px-4 py-3 text-left">Kos</th>
+                  <th className="px-4 py-3 text-left">Rating</th>
+                  <th className="px-4 py-3 text-left">Ulasan</th>
+                  <th className="px-4 py-3 text-left">Tanggal</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#dce7e1]">
+              <tbody className="divide-y divide-[var(--jk-cream-300)]">
                 {(data.latestReviews || []).map((rv) => (
-                  <tr key={rv.id} className="hover:bg-slate-50/50">
-                    <td className="py-2.5 px-4 font-semibold text-[#18352f]">{rv.user_name}</td>
-                    <td className="py-2.5 px-4 text-[#1f6b58] font-medium">{rv.kos_name}</td>
-                    <td className="py-2.5 px-4">
-                      <span className="inline-flex items-center gap-0.5 text-amber-400">
+                  <tr key={rv.id} className="hover:bg-[var(--jk-sage-50)]">
+                    <td className="px-4 py-3 font-bold text-[var(--jk-ink)]">{rv.user_name}</td>
+                    <td className="px-4 py-3 font-semibold text-[var(--jk-sage-700)]">
+                      {rv.kos_name}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        className="inline-flex items-center gap-0.5"
+                        aria-label={`${rv.rating} dari 5 bintang`}
+                      >
                         {[1, 2, 3, 4, 5].map((s) => (
                           <FiStar
                             key={s}
-                            className={`w-3 h-3 ${s <= rv.rating ? 'fill-[var(--jk-rating)] text-[var(--jk-rating)]' : 'text-[#dce7e1]'}`}
+                            className={`h-3.5 w-3.5 ${
+                              s <= rv.rating
+                                ? 'fill-[var(--jk-warn-fill)] text-[var(--jk-warn-fill)]'
+                                : 'text-[var(--jk-cream-300)]'
+                            }`}
+                            aria-hidden="true"
                           />
                         ))}
                       </span>
                     </td>
-                    <td className="py-2.5 px-4 text-[#60736d] max-w-xs truncate">{rv.content || <span className="italic text-[#60736d]">—</span>}</td>
-                    <td className="py-2.5 px-4 text-[#60736d] text-[10px] whitespace-nowrap">
-                      {rv.created_at ? new Date(rv.created_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '-'}
+                    <td className="max-w-xs truncate px-4 py-3 text-[var(--jk-ink-body)]">
+                      {rv.content || <span className="text-[var(--jk-muted)]">-</span>}
+                    </td>
+                    <td className="jk-tabular whitespace-nowrap px-4 py-3 text-[var(--jk-muted)]">
+                      {rv.created_at
+                        ? new Date(rv.created_at).toLocaleDateString('id-ID', {
+                            day: 'numeric',
+                            month: 'short',
+                            year: 'numeric',
+                          })
+                        : '-'}
                     </td>
                   </tr>
                 ))}

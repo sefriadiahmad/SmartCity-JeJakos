@@ -1,6 +1,16 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useId, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { FiAlertTriangle, FiAlertCircle, FiMessageSquare, FiMessageCircle, FiHome, FiX } from 'react-icons/fi';
+import {
+  FiAlertTriangle,
+  FiAlertCircle,
+  FiMessageSquare,
+  FiMessageCircle,
+  FiHome,
+  FiX,
+  FiChevronLeft,
+  FiChevronRight,
+  FiSend,
+} from 'react-icons/fi';
 import api from '../../services/api';
 import {
   socket,
@@ -12,18 +22,80 @@ import {
 import { getPhotoUrl } from '../../utils/imageUrl';
 import MessageBubble from './MessageBubble';
 
+function getLocalDateKey(isoString) {
+  if (!isoString) return 'unknown';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return 'unknown';
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
+  ).padStart(2, '0')}`;
+}
+
+function formatDateDividerLabel(isoString, referenceDate) {
+  if (!isoString) return '';
+  const target = new Date(isoString);
+  if (Number.isNaN(target.getTime())) return '';
+
+  const sameDay = (a, b) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+
+  if (sameDay(target, referenceDate)) return 'Hari ini';
+
+  const yesterday = new Date(referenceDate);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (sameDay(target, yesterday)) return 'Kemarin';
+
+  return target.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
+function PeerAvatar({ src, name }) {
+  const [failedSrc, setFailedSrc] = useState(null);
+  const showImage = Boolean(src) && failedSrc !== src;
+
+  if (!showImage) {
+    return (
+      <div
+        aria-hidden="true"
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] text-sm font-bold text-[var(--jk-sage-700)]"
+      >
+        {(name || 'U')[0].toUpperCase()}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={name || 'Pengguna'}
+      width={40}
+      height={40}
+      onError={() => setFailedSrc(src)}
+      className="h-10 w-10 shrink-0 rounded-full border border-[var(--jk-sage-border)] object-cover"
+    />
+  );
+}
+
 export default function ChatWindow({
   conversationId,
   currentUserId,
   onBack,
   onMessageSent,
 }) {
+  const inputId = useId();
+  const [todayRef] = useState(() => new Date());
   const [conversation, setConversation] = useState(null);
   const [messages, setMessages] = useState([]);
   const [inputContent, setInputContent] = useState('');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
+  const [isConnected, setIsConnected] = useState(() => Boolean(socket.connected));
 
   const messagesEndRef = useRef(null);
   const messagesContainerRef = useRef(null);
@@ -31,17 +103,27 @@ export default function ChatWindow({
 
   const scrollToBottom = useCallback((smooth = true) => {
     if (messagesContainerRef.current) {
+      const prefersReduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       messagesContainerRef.current.scrollTo({
         top: messagesContainerRef.current.scrollHeight,
-        behavior: smooth ? 'smooth' : 'auto',
+        behavior: smooth && !prefersReduced ? 'smooth' : 'auto',
       });
     }
   }, []);
 
-  // 1. Fetch Conversation and Messages
   useEffect(() => {
-    if (!conversationId) return;
+    const onConnect = () => setIsConnected(true);
+    const onDisconnect = () => setIsConnected(false);
+    socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
+    return () => {
+      socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
+    };
+  }, []);
 
+  useEffect(() => {
+    if (!conversationId) return undefined;
     let active = true;
 
     async function loadData() {
@@ -60,7 +142,6 @@ export default function ChatWindow({
           setTimeout(() => scrollToBottom(false), 50);
         }
 
-        // Join Socket Room & Mark as Read
         await joinConversation(conversationId);
         await markSocketRead(conversationId);
         if (onMessageSent) onMessageSent();
@@ -80,9 +161,8 @@ export default function ChatWindow({
     };
   }, [conversationId, currentUserId, scrollToBottom, onMessageSent]);
 
-  // 2. Real-time Socket Listener for newMessage and messageRead
   useEffect(() => {
-    if (!conversationId) return;
+    if (!conversationId) return undefined;
 
     const handleNewMessage = (payload) => {
       const incoming = payload?.message || payload;
@@ -91,16 +171,12 @@ export default function ChatWindow({
       const convId = parseInt(payload?.conversationId || incoming.conversation_id, 10);
       if (convId === parseInt(conversationId, 10)) {
         setMessages((prev) => {
-          // Deduplicate if already present
-          if (prev.some((m) => m.id === incoming.id)) {
-            return prev;
-          }
+          if (prev.some((m) => m.id === incoming.id)) return prev;
           return [...prev, incoming];
         });
 
         setTimeout(() => scrollToBottom(true), 50);
 
-        // If message is from other user, mark as read
         if (incoming.sender_id !== currentUserId) {
           markSocketRead(conversationId);
           api.put(`/conversations/${conversationId}/read`).catch(() => {});
@@ -113,9 +189,7 @@ export default function ChatWindow({
       const convId = parseInt(payload?.conversationId, 10);
       if (convId === parseInt(conversationId, 10)) {
         setMessages((prev) =>
-          prev.map((m) =>
-            m.sender_id === currentUserId ? { ...m, is_read: true } : m
-          )
+          prev.map((m) => (m.sender_id === currentUserId ? { ...m, is_read: true } : m))
         );
       }
     };
@@ -129,7 +203,24 @@ export default function ChatWindow({
     };
   }, [conversationId, currentUserId, scrollToBottom, onMessageSent]);
 
-  // 3. Send Message Handler
+  const groupedMessages = useMemo(() => {
+    const items = [];
+    let lastDateKey = null;
+    for (const msg of messages) {
+      const dateKey = getLocalDateKey(msg.created_at);
+      if (dateKey !== 'unknown' && dateKey !== lastDateKey) {
+        items.push({
+          type: 'date',
+          key: `date-${dateKey}`,
+          label: formatDateDividerLabel(msg.created_at, todayRef),
+        });
+        lastDateKey = dateKey;
+      }
+      items.push({ type: 'message', key: `msg-${msg.id}`, message: msg });
+    }
+    return items;
+  }, [messages, todayRef]);
+
   const handleSendMessage = async (e) => {
     e?.preventDefault();
     const text = inputContent.trim();
@@ -141,7 +232,6 @@ export default function ChatWindow({
     try {
       let createdMsg = null;
 
-      // Try sending via Socket first (F-25)
       if (socket.connected) {
         try {
           createdMsg = await sendSocketMessage(conversationId, text);
@@ -150,7 +240,6 @@ export default function ChatWindow({
         }
       }
 
-      // Fallback to REST API if socket fails or disconnected
       if (!createdMsg) {
         const res = await api.post(`/conversations/${conversationId}/messages`, {
           content: text,
@@ -184,24 +273,23 @@ export default function ChatWindow({
 
   if (loading) {
     return (
-      <div className="flex-1 h-full flex flex-col items-center justify-center p-8 text-slate-500 bg-slate-50">
-        <div className="animate-spin rounded-full h-8 w-8 border-3 border-emerald-600 border-t-transparent mb-2" />
-        <p className="text-xs">Memuat percakapan...</p>
+      <div
+        role="status"
+        className="flex h-full flex-1 flex-col items-center justify-center bg-[var(--jk-cream-50)] p-8 text-[var(--jk-muted)]"
+      >
+        <span className="mb-2 h-7 w-7 animate-spin rounded-full border-2 border-[var(--jk-wood-500)] border-t-transparent" />
+        <p className="text-xs font-medium">Memuat percakapan...</p>
       </div>
     );
   }
 
   if (error && !conversation) {
     return (
-      <div className="flex-1 h-full flex flex-col items-center justify-center p-8 text-center bg-slate-50">
-        <FiAlertTriangle className="w-10 h-10 mb-2 text-amber-500" />
-        <p className="text-sm font-bold text-slate-800">{error}</p>
+      <div className="flex h-full flex-1 flex-col items-center justify-center bg-[var(--jk-cream-50)] p-8 text-center">
+        <FiAlertTriangle className="mb-2 h-9 w-9 text-[var(--jk-warn-text)]" aria-hidden="true" />
+        <p className="text-sm font-bold text-[var(--jk-ink)]">{error}</p>
         {onBack && (
-          <button
-            type="button"
-            onClick={onBack}
-            className="mt-4 px-4 py-2 rounded-xl bg-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-300 transition"
-          >
+          <button type="button" onClick={onBack} className="jk-btn-outline mt-4 text-xs">
             Kembali ke Daftar
           </button>
         )}
@@ -210,85 +298,78 @@ export default function ChatWindow({
   }
 
   const otherUser =
-    conversation?.user1_id === currentUserId
-      ? conversation?.user2
-      : conversation?.user1;
+    conversation?.user1_id === currentUserId ? conversation?.user2 : conversation?.user1;
 
-  const otherPhoto = getPhotoUrl(otherUser?.photo_url);
+  const otherPhoto = otherUser?.photo_url ? getPhotoUrl(otherUser.photo_url) : null;
   const kosData = conversation?.kos;
 
   return (
-    <div className="flex-1 h-full min-h-0 flex flex-col bg-slate-50 overflow-hidden relative">
+    <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--jk-cream-50)]">
       {/* Header */}
-      <div className="bg-white px-4 py-3 border-b border-slate-200 shrink-0 flex items-center justify-between shadow-2xs z-10">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="z-10 flex shrink-0 items-center justify-between gap-3 border-b border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] px-4 py-3 sm:px-5">
+        <div className="flex min-w-0 items-center gap-3">
           {onBack && (
             <button
               type="button"
               onClick={onBack}
-              aria-label="Kembali"
-              className="p-1.5 -ml-1 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition md:hidden cursor-pointer"
+              aria-label="Kembali ke daftar percakapan"
+              className="-ml-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] text-[var(--jk-ink)] hover:bg-[var(--jk-cream-200)] md:hidden"
             >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M15 19l-7-7 7-7" />
-              </svg>
+              <FiChevronLeft className="h-5 w-5" aria-hidden="true" />
             </button>
           )}
 
-          {/* User Avatar */}
-          <div className="w-10 h-10 rounded-full overflow-hidden bg-emerald-100 shrink-0 border border-emerald-300 select-none">
-            {otherPhoto ? (
-              <img src={otherPhoto} alt={otherUser?.name || 'User'} className="w-full h-full object-cover" />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center font-bold text-emerald-800 text-sm">
-                {(otherUser?.name || 'U')[0].toUpperCase()}
-              </div>
-            )}
-          </div>
+          <PeerAvatar src={otherPhoto} name={otherUser?.name} />
 
-          {/* User Details */}
           <div className="min-w-0">
-            <h3 className="font-bold text-xs sm:text-sm text-slate-900 truncate">
+            <h2 className="truncate text-sm font-bold text-[var(--jk-ink)]">
               {otherUser?.name || otherUser?.email || 'Pengguna'}
-            </h3>
-            <div className="flex items-center gap-1.5 mt-0.5">
-              <span className="text-[10px] uppercase font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded">
+            </h2>
+            <div className="mt-0.5 flex flex-wrap items-center gap-2">
+              <span className="rounded-[6px] border border-[var(--jk-sage-200)] bg-[var(--jk-sage-100)] px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--jk-sage-700)]">
                 {otherUser?.role || 'pencari'}
               </span>
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--jk-muted)]">
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    isConnected ? 'bg-[var(--jk-sage-600)]' : 'bg-[var(--jk-warn-fill)]'
+                  }`}
+                />
+                <span>{isConnected ? 'Terhubung' : 'Mode sinkronisasi'}</span>
+              </span>
               {otherUser?.phone && (
-                <span className="text-[11px] text-slate-400 truncate hidden sm:inline">
-                  • {otherUser.phone}
+                <span className="jk-tabular hidden truncate text-xs text-[var(--jk-muted)] lg:inline">
+                  {otherUser.phone}
                 </span>
               )}
             </div>
           </div>
         </div>
 
-        {/* WhatsApp Shortcut if phone exists */}
         {otherUser?.phone && (
           <a
             href={`https://wa.me/${otherUser.phone.replace(/^0/, '62').replace(/[^0-9]/g, '')}`}
             target="_blank"
             rel="noreferrer"
-            title="Hubungi via WhatsApp"
-            className="px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-semibold border border-emerald-200 transition flex items-center gap-1.5 shrink-0"
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-[10px] border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] px-3 py-1.5 text-xs font-bold text-[var(--jk-ink)] transition-colors hover:bg-[var(--jk-sage-200)]"
           >
-            <FiMessageSquare className="w-3.5 h-3.5" />
+            <FiMessageSquare className="h-3.5 w-3.5 text-[var(--jk-sage-700)]" aria-hidden="true" />
             <span className="hidden sm:inline">WhatsApp</span>
           </a>
         )}
       </div>
 
-      {/* Kos Context Banner (F-24) */}
+      {/* Kos Context Banner */}
       {kosData && (
-        <div className="bg-emerald-50/70 border-b border-emerald-100 px-4 py-2 flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2 min-w-0 text-xs">
-            <FiHome className="w-4 h-4 text-emerald-700 shrink-0" />
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--jk-sage-200)] bg-[var(--jk-sage-50)] px-4 py-2 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2 text-xs">
+            <FiHome className="h-4 w-4 shrink-0 text-[var(--jk-sage-700)]" aria-hidden="true" />
             <div className="truncate">
-              <span className="text-slate-500 mr-1">Terkait:</span>
-              <strong className="text-slate-800 font-semibold">{kosData.name}</strong>
+              <span className="mr-1 text-[var(--jk-muted)]">Terkait:</span>
+              <strong className="font-bold text-[var(--jk-ink)]">{kosData.name}</strong>
               {kosData.address && (
-                <span className="text-slate-500 ml-1 truncate hidden sm:inline">
+                <span className="ml-1 hidden truncate text-[var(--jk-muted)] sm:inline">
                   ({kosData.address})
                 </span>
               )}
@@ -296,88 +377,95 @@ export default function ChatWindow({
           </div>
           <Link
             to={`/kos/${kosData.id}`}
-            className="text-[11px] font-bold text-emerald-700 hover:text-emerald-800 underline shrink-0"
+            className="inline-flex min-h-8 shrink-0 items-center gap-0.5 text-xs font-bold text-[var(--jk-wood-500)] underline-offset-4 hover:text-[var(--jk-wood-600)] hover:underline"
           >
-            Lihat Kos →
+            <span>Lihat Kos</span>
+            <FiChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </div>
       )}
 
-      {/* Messages Scroll Area */}
-      <div ref={messagesContainerRef} className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2">
+      {/* Messages Area */}
+      <div ref={messagesContainerRef} className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-4 py-4 sm:px-6">
         {messages.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400">
-            <FiMessageCircle className="w-12 h-12 mb-2 text-slate-300" />
-            <p className="text-sm font-semibold text-slate-600">Belum ada percakapan</p>
-            <p className="text-xs text-slate-400 mt-1 max-w-xs">
-              Kirim pesan pertama untuk menanyakan informasi ketersediaan kamar, fasilitas, atau jadwal survey.
+          <div className="flex h-full flex-col items-center justify-center p-6 text-center">
+            <FiMessageCircle
+              className="mb-2 h-10 w-10 text-[var(--jk-sage-600)]"
+              aria-hidden="true"
+            />
+            <p className="text-sm font-bold text-[var(--jk-ink)]">Belum ada pesan</p>
+            <p className="mt-1 max-w-xs text-xs leading-relaxed text-[var(--jk-muted)]">
+              Kirim pesan pertama untuk menanyakan ketersediaan kamar, fasilitas, atau jadwal survei lokasi.
             </p>
           </div>
         ) : (
-          messages.map((msg) => (
-            <MessageBubble
-              key={msg.id}
-              message={msg}
-              isOwn={msg.sender_id === currentUserId}
-            />
-          ))
+          groupedMessages.map((item) =>
+            item.type === 'date' ? (
+              <div key={item.key} className="my-3 flex items-center justify-center">
+                <span className="rounded-full border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] px-3 py-1 text-[11px] font-semibold text-[var(--jk-muted)]">
+                  {item.label}
+                </span>
+              </div>
+            ) : (
+              <MessageBubble
+                key={item.key}
+                message={item.message}
+                isOwn={item.message.sender_id === currentUserId}
+              />
+            )
+          )
         )}
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Error notification banner */}
+      {/* Error Banner */}
       {error && (
-        <div className="bg-rose-50 border-t border-rose-200 px-4 py-2 text-xs text-rose-700 flex items-center justify-between">
+        <div
+          role="alert"
+          className="flex items-center justify-between border-t border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] px-4 py-2 text-xs font-medium text-[var(--jk-danger-text)]"
+        >
           <span className="flex items-center gap-1.5">
-            <FiAlertCircle className="w-4 h-4 shrink-0" />
+            <FiAlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{error}</span>
           </span>
           <button
             type="button"
             onClick={() => setError(null)}
             aria-label="Tutup pesan error"
-            className="text-rose-500 font-bold ml-2 cursor-pointer p-0.5"
+            className="ml-2 flex h-7 w-7 items-center justify-center rounded-full hover:bg-black/5"
           >
-            <FiX className="w-3.5 h-3.5" />
+            <FiX className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
       )}
 
-      {/* Input Box */}
+      {/* Input Footer */}
       <form
         onSubmit={handleSendMessage}
-        className="p-3 bg-white border-t border-slate-200 shrink-0"
+        className="shrink-0 border-t border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] px-4 py-3 sm:px-5"
       >
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
+          <label htmlFor={inputId} className="sr-only">
+            Tulis pesan percakapan
+          </label>
           <input
+            id={inputId}
             ref={inputRef}
             type="text"
             value={inputContent}
             onChange={(e) => setInputContent(e.target.value)}
             onKeyDown={handleKeyDown}
             disabled={sending}
-            placeholder="Ketik pesan di sini... (Tekan Enter untuk mengirim)"
-            className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:outline-hidden focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition disabled:opacity-60"
+            placeholder="Ketik pesan Anda... (tekan Enter untuk mengirim)"
+            className="min-h-11 flex-1 rounded-[11px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3.5 py-2 text-xs text-[var(--jk-ink)] placeholder:text-[var(--jk-muted)] focus:border-[var(--jk-sage-600)] disabled:opacity-60 sm:text-sm"
           />
           <button
             type="submit"
             disabled={!inputContent.trim() || sending}
-            aria-label="Kirim Pesan"
-            className="p-2.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition shrink-0 cursor-pointer shadow-xs"
+            aria-label="Kirim pesan"
+            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-[11px] bg-[var(--jk-wood-500)] text-white transition-colors hover:bg-[var(--jk-wood-600)] disabled:bg-[var(--jk-cream-200)] disabled:text-[var(--jk-muted)]"
           >
-            <svg
-              className="w-4 h-4 transform rotate-90"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2.5"
-                d="M12 19V5m0 0l-7 7m7-7l7 7"
-              />
-            </svg>
+            <FiSend className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </form>

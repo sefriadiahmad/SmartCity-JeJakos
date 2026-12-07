@@ -17,9 +17,37 @@ const refreshCookieOptions = {
   maxAge: 7 * 24 * 60 * 60 * 1000,
 };
 
+function getEffectiveRole(user) {
+  if (!user) return null;
+  if (user.role === 'pemilik' && !user.is_approved) {
+    return 'pencari';
+  }
+  return user.role;
+}
+
+function serializeAuthUser(user) {
+  if (!user) return null;
+  const isApproved = Boolean(user.is_approved);
+  const partnerPending = user.role === 'pemilik' && !isApproved;
+  return {
+    id: user.id,
+    email: user.email,
+    role: getEffectiveRole(user),
+    name: user.name,
+    phone: user.phone,
+    photo_url: user.photo_url,
+    is_verified: Boolean(user.is_verified),
+    is_approved: isApproved,
+    partner_pending: partnerPending,
+    created_at: user.created_at,
+    updated_at: user.updated_at,
+  };
+}
+
 function createSession(res, user) {
+  const effectiveRole = getEffectiveRole(user);
   const accessToken = jwt.sign(
-    { id: user.id, email: user.email, role: user.role },
+    { id: user.id, email: user.email, role: effectiveRole },
     process.env.JWT_SECRET,
     { expiresIn: '7d' }
   );
@@ -86,16 +114,7 @@ const authController = {
 
       res.json({
         message: 'Login berhasil',
-        user: {
-          id: user.id,
-          email: user.email,
-          role: user.role,
-          name: user.name,
-          phone: user.phone,
-          photo_url: user.photo_url,
-          is_verified: Boolean(user.is_verified),
-          is_approved: Boolean(user.is_approved),
-        },
+        user: serializeAuthUser(user),
       });
     } catch (err) {
       next(err);
@@ -285,7 +304,7 @@ const authController = {
       }
 
       const newAccessToken = jwt.sign(
-        { id: user.id, email: user.email, role: user.role },
+        { id: user.id, email: user.email, role: getEffectiveRole(user) },
         process.env.JWT_SECRET,
         { expiresIn: '7d' }
       );
@@ -311,7 +330,26 @@ const authController = {
       if (!user) {
         return res.status(404).json({ error: 'Pengguna tidak ditemukan' });
       }
-      res.json({ user });
+      const serialized = serializeAuthUser(user);
+      // Keep cookie JWT role in sync whenever admin approves or updates owner status
+      const rawCookie = req.headers.cookie
+        ?.split(';')
+        .map((c) => c.trim())
+        .find((c) => c.startsWith('accessToken='));
+      if (rawCookie) {
+        try {
+          const decoded = jwt.verify(
+            rawCookie.substring('accessToken='.length),
+            process.env.JWT_SECRET
+          );
+          if (decoded.role !== serialized.role) {
+            createSession(res, user);
+          }
+        } catch {
+          // ignore cookie refresh if header bearer auth is used
+        }
+      }
+      res.json({ user: serialized });
     } catch (err) {
       next(err);
     }
@@ -331,7 +369,7 @@ const authController = {
 
       res.json({
         message: 'Profil berhasil diperbarui',
-        user: updatedUser,
+        user: serializeAuthUser(updatedUser),
       });
     } catch (err) {
       next(err);
@@ -340,12 +378,26 @@ const authController = {
 
   async becomePartner(req, res, next) {
     try {
+      const existing = await UserModel.findById(req.user.id);
+      if (!existing) {
+        return res.status(404).json({ error: 'Pengguna tidak ditemukan' });
+      }
+      if (existing.role === 'pemilik' && !existing.is_approved) {
+        return res.status(400).json({
+          error: 'Pengajuan mitra pemilik Anda sedang menunggu persetujuan admin.',
+        });
+      }
+
       const changed = await UserModel.becomePartner(req.user.id);
       if (!changed) {
         return res.status(400).json({ error: 'Akun ini tidak dapat didaftarkan sebagai mitra.' });
       }
       const user = await UserModel.findById(req.user.id);
-      res.json({ message: 'Pendaftaran mitra dikirim. Menunggu persetujuan admin.', user });
+      res.json({
+        message:
+          'Pengajuan menjadi pemilik kos telah dikirim. Peran Anda tetap sebagai pencari kos hingga disetujui oleh admin.',
+        user: serializeAuthUser(user),
+      });
     } catch (err) {
       next(err);
     }

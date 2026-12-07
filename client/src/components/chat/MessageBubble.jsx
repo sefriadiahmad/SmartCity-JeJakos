@@ -1,5 +1,33 @@
+import { useState } from 'react';
 import { FiCheck } from 'react-icons/fi';
 import { getPhotoUrl } from '../../utils/imageUrl';
+
+function SenderAvatar({ src, name }) {
+  const [failedSrc, setFailedSrc] = useState(null);
+  const showImage = Boolean(src) && failedSrc !== src;
+
+  if (!showImage) {
+    return (
+      <div
+        aria-hidden="true"
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--jk-sage-200)] bg-[var(--jk-sage-100)] text-[11px] font-bold text-[var(--jk-sage-700)]"
+      >
+        {(name || 'U')[0].toUpperCase()}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={name || 'Pengirim'}
+      width={28}
+      height={28}
+      onError={() => setFailedSrc(src)}
+      className="h-7 w-7 shrink-0 rounded-full border border-[var(--jk-sage-200)] object-cover"
+    />
+  );
+}
 
 export default function MessageBubble({ message, isOwn }) {
   if (!message) return null;
@@ -11,70 +39,51 @@ export default function MessageBubble({ message, isOwn }) {
       })
     : '';
 
-  const senderPhoto = getPhotoUrl(message.sender?.photo_url);
+  const senderPhoto = message.sender?.photo_url ? getPhotoUrl(message.sender.photo_url) : null;
 
   return (
-    <div className={`flex w-full ${isOwn ? 'justify-end' : 'justify-start'} my-1.5`}>
+    <div className={`my-1.5 flex w-full ${isOwn ? 'justify-end' : 'justify-start'}`}>
       <div
-        className={`flex items-end gap-2 max-w-[85%] sm:max-w-[75%] ${
+        className={`flex max-w-[85%] items-end gap-2 sm:max-w-[75%] ${
           isOwn ? 'flex-row-reverse' : 'flex-row'
         }`}
       >
-        {/* Avatar for other user */}
-        {!isOwn && (
-          <div className="w-7 h-7 rounded-full overflow-hidden bg-slate-200 shrink-0 select-none">
-            {senderPhoto ? (
-              <img
-                src={senderPhoto}
-                alt={message.sender?.name || 'User'}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center text-[11px] font-bold text-slate-600 bg-emerald-100">
-                {(message.sender?.name || 'U')[0].toUpperCase()}
-              </div>
-            )}
-          </div>
-        )}
+        {!isOwn && <SenderAvatar src={senderPhoto} name={message.sender?.name} />}
 
-        {/* Bubble */}
         <div
-          className={`px-3.5 py-2.5 rounded-2xl text-xs sm:text-sm leading-relaxed shadow-2xs break-words ${
+          className={`break-words rounded-[16px] px-3.5 py-2.5 text-xs leading-relaxed sm:text-sm ${
             isOwn
-              ? 'bg-emerald-600 text-white rounded-br-xs'
-              : 'bg-white text-slate-800 border border-slate-200/90 rounded-bl-xs'
+              ? 'rounded-br-[4px] bg-[var(--jk-wood-500)] text-white'
+              : 'rounded-bl-[4px] border border-[var(--jk-sage-200)] bg-[var(--jk-sage-100)] text-[var(--jk-ink)]'
           }`}
         >
-          {/* Sender name for received messages */}
           {!isOwn && message.sender?.name && (
-            <p className="text-[10px] font-bold text-emerald-700 mb-0.5 select-none">
+            <p className="mb-0.5 text-[11px] font-bold text-[var(--jk-sage-700)]">
               {message.sender.name}
             </p>
           )}
 
           <p className="whitespace-pre-wrap">{message.content}</p>
 
-          {/* Timestamp and Read status */}
           <div
-            className={`flex items-center justify-end gap-1 mt-1 text-[10px] select-none ${
-              isOwn ? 'text-emerald-100' : 'text-slate-400'
+            className={`jk-tabular mt-1 flex items-center justify-end gap-1 text-[10px] ${
+              isOwn ? 'text-[#FBF7F0]/80' : 'text-[var(--jk-muted)]'
             }`}
           >
             <span>{timeFormatted}</span>
             {isOwn && (
               <span
                 title={message.is_read ? 'Sudah dibaca' : 'Terkirim'}
-                className="font-bold tracking-tighter"
+                aria-label={message.is_read ? 'Sudah dibaca' : 'Terkirim'}
+                className="inline-flex items-center"
               >
                 {message.is_read ? (
-                  <span className="text-emerald-200 inline-flex items-center">
-                    <FiCheck className="w-3 h-3" />
-                    <FiCheck className="w-3 h-3 -ml-1.5" />
-                  </span>
+                  <>
+                    <FiCheck className="h-3 w-3" aria-hidden="true" />
+                    <FiCheck className="-ml-1.5 h-3 w-3" aria-hidden="true" />
+                  </>
                 ) : (
-                  <span className="inline-flex items-center">
-                    <FiCheck className="w-3 h-3" />
-                  </span>
+                  <FiCheck className="h-3 w-3" aria-hidden="true" />
                 )}
               </span>
             )}

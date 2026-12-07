@@ -1,11 +1,62 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useId } from 'react';
 import { Link } from 'react-router-dom';
-import { FiCheck, FiX, FiSearch, FiHome, FiClock, FiEye, FiAlertTriangle, FiCheckCircle } from 'react-icons/fi';
+import { motion, useReducedMotion } from 'motion/react';
+import {
+  FiCheck,
+  FiX,
+  FiSearch,
+  FiHome,
+  FiClock,
+  FiEye,
+  FiAlertTriangle,
+  FiCheckCircle,
+} from 'react-icons/fi';
 import api from '../../services/api';
 import { formatCurrency } from '../../utils/formatCurrency';
 import { getPhotoUrl } from '../../utils/imageUrl';
+import { JK_MOTION } from '../../lib/gsap';
+import AnimatedModal from '../../components/common/AnimatedModal';
+
+const APPROVAL_TABS = [
+  { id: '', label: 'Semua Listing' },
+  { id: 'false', label: 'Menunggu Verifikasi' },
+  { id: 'true', label: 'Terverifikasi' },
+];
+
+const TYPE_STYLES = {
+  putra: 'bg-[var(--jk-sage-100)] text-[var(--jk-sage-700)]',
+  putri: 'bg-[var(--jk-cream-200)] text-[var(--jk-wood-600)]',
+  campur: 'bg-[var(--jk-cream-100)] text-[var(--jk-ink)]',
+};
+
+function KosThumb({ src, alt }) {
+  const [failedSrc, setFailedSrc] = useState(null);
+  const showImage = Boolean(src) && failedSrc !== src;
+
+  if (!showImage) {
+    return (
+      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[10px] border border-[var(--jk-cream-300)] bg-[var(--jk-sage-100)] text-[var(--jk-sage-600)]">
+        <FiHome className="h-5 w-5" aria-hidden="true" />
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      width={48}
+      height={48}
+      onError={() => setFailedSrc(src)}
+      className="h-12 w-12 shrink-0 rounded-[10px] border border-[var(--jk-cream-300)] object-cover"
+    />
+  );
+}
 
 export default function KosTab() {
+  const idPrefix = useId();
+  const shouldReduceMotion = useReducedMotion();
+
   const [kosList, setKosList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -22,16 +73,8 @@ export default function KosTab() {
 
   const showFeedback = (type, message) => {
     setFeedback({ type, message });
-    setTimeout(() => setFeedback({ type: '', message: '' }), 4000);
+    window.setTimeout(() => setFeedback({ type: '', message: '' }), 4000);
   };
-
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && !actionLoadingId) setConfirmTarget(null);
-    };
-    if (confirmTarget) window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [confirmTarget, actionLoadingId]);
 
   useEffect(() => {
     let active = true;
@@ -51,18 +94,18 @@ export default function KosTab() {
           setTotal(res.data?.total || 0);
         }
       } catch (err) {
-        if (active) showFeedback('error', err.response?.data?.error || 'Gagal memuat daftar kos');
+        if (active) {
+          showFeedback('error', err.response?.data?.error || 'Gagal memuat daftar kos');
+        }
       } finally {
         if (active) setLoading(false);
       }
     }
     load();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [page, search, approvalFilter, typeFilter, statusFilter, refreshKey]);
-
-  const handleToggleApproval = (kos) => {
-    setConfirmTarget(kos);
-  };
 
   const handleConfirmAction = async () => {
     if (!confirmTarget) return;
@@ -83,217 +126,468 @@ export default function KosTab() {
   };
 
   return (
-    <div className="flex-1 bg-slate-50 py-8">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Verifikasi & Listing Kos</h1>
-          <p className="text-sm text-slate-600 mt-1">Moderasi dan verifikasi listing properti kos di platform</p>
-        </div>
+    <div className="flex-1 bg-[var(--jk-cream-50)] py-7 sm:py-8">
+      <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
+        <header>
+          <p className="jk-label text-[var(--jk-sage-700)]">Moderasi admin</p>
+          <h1 className="jk-display mt-1 text-[clamp(1.6rem,2vw+0.8rem,2.2rem)] font-semibold leading-tight text-[var(--jk-ink)]">
+            Verifikasi &amp; Listing Kos
+          </h1>
+          <p className="mt-1 text-sm text-[var(--jk-muted)]">
+            Verifikasi properti kos baru sebelum tampil publik di pencarian JeJakos Jambi.
+          </p>
+        </header>
 
         {feedback.message && (
-          <div className={`p-4 rounded-2xl text-xs sm:text-sm font-medium border transition flex items-center gap-1.5 ${feedback.type === 'success' ? 'bg-emerald-50 text-emerald-900 border-emerald-200' : 'bg-red-50 text-red-900 border-red-200'}`}>
-            {feedback.type === 'success' ? <FiCheck className="w-4 h-4 text-emerald-600 shrink-0" /> : <FiX className="w-4 h-4 text-red-600 shrink-0" />}{feedback.message}
+          <div
+            role={feedback.type === 'error' ? 'alert' : 'status'}
+            className={`flex items-center gap-2 rounded-[14px] border p-4 text-xs font-semibold sm:text-sm ${
+              feedback.type === 'success'
+                ? 'border-[var(--jk-success-text)]/25 bg-[var(--jk-success-bg)] text-[var(--jk-success-text)]'
+                : 'border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] text-[var(--jk-danger-text)]'
+            }`}
+          >
+            {feedback.type === 'success' ? (
+              <FiCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <FiX className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+            <span>{feedback.message}</span>
           </div>
         )}
 
-        {/* Search & Filters */}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
-          <div className="flex-1 relative">
-            <input type="text" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Cari nama kos, alamat, nama pemilik..." className="w-full px-3.5 py-2 pl-9 text-xs sm:text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500" />
-            <span className="absolute left-3 top-2.5 text-slate-400 text-xs"><FiSearch className="w-3.5 h-3.5" /></span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <select value={approvalFilter} onChange={(e) => { setApprovalFilter(e.target.value); setPage(1); }} className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500">
-              <option value="">Semua Persetujuan</option>
-              <option value="false">Menunggu Persetujuan</option>
-              <option value="true">Disetujui / Publik</option>
-            </select>
-            <select value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }} className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500">
-              <option value="">Semua Tipe</option>
-              <option value="putra">Putra</option>
-              <option value="putri">Putri</option>
-              <option value="campur">Campur</option>
-            </select>
-            <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }} className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500">
-              <option value="">Semua Status</option>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-            </select>
-            {(search || approvalFilter || typeFilter || statusFilter) && (
-              <button type="button" onClick={() => { setSearch(''); setApprovalFilter(''); setTypeFilter(''); setStatusFilter(''); setPage(1); }} className="px-2.5 py-2 text-xs text-slate-500 hover:text-slate-800 underline">Reset</button>
-            )}
+        {/* Filter Bar */}
+        <div className="jk-card space-y-3 p-4">
+          <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
+            <div
+              role="tablist"
+              aria-label="Filter status verifikasi kos"
+              className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {APPROVAL_TABS.map((tab) => {
+                const isActive = approvalFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id || 'all'}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => {
+                      setApprovalFilter(tab.id);
+                      setPage(1);
+                    }}
+                    className={`relative min-h-10 shrink-0 rounded-[10px] px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                      isActive
+                        ? 'text-white'
+                        : 'text-[var(--jk-muted)] hover:bg-[var(--jk-cream-100)] hover:text-[var(--jk-ink)]'
+                    }`}
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId="admin-kos-approval-tab"
+                        transition={shouldReduceMotion ? { duration: 0 } : JK_MOTION.springSnappy}
+                        className="absolute inset-0 rounded-[10px] bg-[var(--jk-sage-600)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="relative z-10">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[200px] flex-1">
+                <label htmlFor={`${idPrefix}-search`} className="sr-only">
+                  Cari nama kos, alamat, atau pemilik
+                </label>
+                <FiSearch
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--jk-muted)]"
+                  aria-hidden="true"
+                />
+                <input
+                  id={`${idPrefix}-search`}
+                  type="text"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                  placeholder="Cari nama kos, alamat, pemilik..."
+                  className="min-h-10 w-full rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] py-1.5 pl-9 pr-3 text-xs font-medium text-[var(--jk-ink)] placeholder:text-[var(--jk-muted)]"
+                />
+              </div>
+
+              <select
+                aria-label="Filter tipe kos"
+                value={typeFilter}
+                onChange={(e) => {
+                  setTypeFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="min-h-10 rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3 py-1.5 text-xs font-semibold text-[var(--jk-ink)]"
+              >
+                <option value="">Semua Tipe</option>
+                <option value="putra">Putra</option>
+                <option value="putri">Putri</option>
+                <option value="campur">Campur</option>
+              </select>
+
+              <select
+                aria-label="Filter status listing"
+                value={statusFilter}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="min-h-10 rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3 py-1.5 text-xs font-semibold text-[var(--jk-ink)]"
+              >
+                <option value="">Semua Status</option>
+                <option value="active">Aktif</option>
+                <option value="inactive">Nonaktif</option>
+              </select>
+
+              {(search || approvalFilter || typeFilter || statusFilter) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setApprovalFilter('');
+                    setTypeFilter('');
+                    setStatusFilter('');
+                    setPage(1);
+                  }}
+                  className="min-h-10 px-2 text-xs font-bold text-[var(--jk-danger-text)] underline-offset-4 hover:underline"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
-        <div className="flex items-center justify-between text-xs text-slate-500 px-1">
-          <span>Menampilkan {kosList.length} dari {total} properti kos</span>
-        </div>
+        <p className="jk-tabular px-1 text-xs font-semibold text-[var(--jk-muted)]">
+          Menampilkan {kosList.length} dari {total} properti kos
+        </p>
 
-        {/* Table */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        {/* Table + Mobile Cards */}
+        <div className="jk-card overflow-hidden">
           {loading ? (
-            <div className="py-16 text-center text-slate-500 text-xs">
-              <div className="animate-spin rounded-full h-8 w-8 border-4 border-emerald-600 border-t-transparent mx-auto mb-3" />
-              Memuat daftar kos...
+            <div role="status" className="space-y-3 p-6">
+              <span className="sr-only">Memuat daftar kos...</span>
+              {[1, 2, 3, 4].map((i) => (
+                <div
+                  key={i}
+                  aria-hidden="true"
+                  className="h-16 animate-pulse rounded-[12px] bg-[var(--jk-cream-200)]"
+                />
+              ))}
             </div>
           ) : kosList.length === 0 ? (
-            <div className="py-16 text-center text-slate-500 text-xs">
-              <FiHome className="w-8 h-8 text-slate-300 mx-auto mb-1" />
-              <p className="font-semibold text-slate-700">Tidak ada data kos ditemukan</p>
-              <p className="text-[11px] mt-0.5">Coba sesuaikan filter pencarian</p>
+            <div className="py-16 text-center">
+              <FiHome className="mx-auto mb-2 h-8 w-8 text-[var(--jk-sage-600)]" aria-hidden="true" />
+              <p className="text-sm font-bold text-[var(--jk-ink)]">Tidak ada data kos ditemukan</p>
+              <p className="mt-0.5 text-xs text-[var(--jk-muted)]">
+                Coba sesuaikan filter pencarian Anda.
+              </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/75 text-slate-600 font-semibold uppercase text-[10px] tracking-wider">
-                    <th className="py-3 px-4">Properti Kos</th>
-                    <th className="py-3 px-4">Pemilik</th>
-                    <th className="py-3 px-4">Tipe & Lokasi</th>
-                    <th className="py-3 px-4">Kamar</th>
-                    <th className="py-3 px-4">Harga Terendah</th>
-                    <th className="py-3 px-4">Status Listing</th>
-                    <th className="py-3 px-4">Verifikasi Admin</th>
-                    <th className="py-3 px-4 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {kosList.map((k) => {
-                    const photo = getPhotoUrl(k.primary_photo);
-                    return (
-                      <tr key={k.id} className="hover:bg-slate-50/50 transition">
-                        <td className="py-3 px-4">
+            <>
+              {/* Desktop Table */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="jk-table-header">
+                      <th className="px-4 py-3">Properti Kos</th>
+                      <th className="px-4 py-3">Pemilik</th>
+                      <th className="px-4 py-3">Tipe &amp; Lokasi</th>
+                      <th className="px-4 py-3">Kamar &amp; Harga</th>
+                      <th className="px-4 py-3">Verifikasi</th>
+                      <th className="px-4 py-3 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--jk-cream-300)]">
+                    {kosList.map((k) => (
+                      <tr key={k.id} className="hover:bg-[var(--jk-sage-50)]">
+                        <td className="px-4 py-3">
                           <div className="flex items-center gap-3">
-                            {photo ? (
-                              <img src={photo} alt={k.name} className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0" />
-                            ) : (
-                              <div className="w-12 h-12 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center shrink-0 text-lg border border-slate-200"><FiHome className="w-5 h-5 text-slate-400" /></div>
-                            )}
-                            <div>
-                              <Link to={`/kos/${k.id}`} target="_blank" className="font-bold text-slate-900 hover:text-emerald-600 transition">{k.name}</Link>
-                              <p className="text-slate-500 text-[11px] truncate max-w-xs">{k.address}</p>
+                            <KosThumb
+                              src={k.primary_photo ? getPhotoUrl(k.primary_photo) : null}
+                              alt={k.name}
+                            />
+                            <div className="min-w-0">
+                              <Link
+                                to={`/kos/${k.id}`}
+                                target="_blank"
+                                className="font-bold text-[var(--jk-ink)] underline-offset-4 hover:text-[var(--jk-wood-500)] hover:underline"
+                              >
+                                {k.name}
+                              </Link>
+                              <p className="max-w-xs truncate text-[11px] text-[var(--jk-muted)]">
+                                {k.address}
+                              </p>
                             </div>
                           </div>
                         </td>
-                        <td className="py-3 px-4">
-                          <p className="font-semibold text-slate-900">{k.owner_name || 'Pemilik #' + k.owner_id}</p>
-                          <p className="text-slate-500 text-[11px]">{k.owner_phone || '-'}</p>
+                        <td className="px-4 py-3">
+                          <p className="font-bold text-[var(--jk-ink)]">
+                            {k.owner_name || `Pemilik #${k.owner_id}`}
+                          </p>
+                          <p className="jk-tabular text-[11px] text-[var(--jk-muted)]">
+                            {k.owner_phone || '-'}
+                          </p>
                         </td>
-                        <td className="py-3 px-4">
-                          <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] uppercase ${k.type === 'putra' ? 'bg-blue-100 text-blue-800' : k.type === 'putri' ? 'bg-pink-100 text-pink-800' : 'bg-purple-100 text-purple-800'}`}>{k.type}</span>
-                          <p className="text-slate-500 text-[11px] mt-1">{k.district || 'Kota Jambi'}</p>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-block rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                              TYPE_STYLES[k.type] || TYPE_STYLES.campur
+                            }`}
+                          >
+                            {k.type}
+                          </span>
+                          <p className="mt-1 text-[11px] text-[var(--jk-muted)]">
+                            {k.district || 'Kota Jambi'}
+                          </p>
                         </td>
-                        <td className="py-3 px-4 text-slate-700"><span className="font-semibold">{k.available_rooms || 0}</span> / {k.total_rooms || 0} unit</td>
-                        <td className="py-3 px-4 font-semibold text-slate-900">{k.min_price > 0 ? `${formatCurrency(k.min_price)}/bln` : '-'}</td>
-                        <td className="py-3 px-4">
-                          <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${k.status === 'active' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-600'}`}>{k.status}</span>
+                        <td className="jk-tabular px-4 py-3">
+                          <p className="font-bold text-[var(--jk-wood-500)]">
+                            {k.min_price > 0 ? `${formatCurrency(k.min_price)}/bln` : '-'}
+                          </p>
+                          <p className="text-[11px] text-[var(--jk-muted)]">
+                            {k.available_rooms || 0} / {k.total_rooms || 0} unit tersedia
+                          </p>
                         </td>
-                        <td className="py-3 px-4">
-                          {k.is_approved
-                            ? <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold text-[10px] bg-emerald-100 text-emerald-800"><FiCheck className="w-3 h-3" /> Terverifikasi</span>
-                            : <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold text-[10px] bg-amber-100 text-amber-800"><FiClock className="w-3 h-3" /> Menunggu Verifikasi</span>}
+                        <td className="px-4 py-3">
+                          {k.is_approved ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-success-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-success-text)]">
+                              <FiCheck className="h-3 w-3" aria-hidden="true" />
+                              <span>Terverifikasi</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-warn-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-warn-text)]">
+                              <FiClock className="h-3 w-3" aria-hidden="true" />
+                              <span>Menunggu</span>
+                            </span>
+                          )}
                         </td>
-                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <td className="whitespace-nowrap px-4 py-3 text-right">
                           <div className="flex items-center justify-end gap-2">
-                            <Link to={`/kos/${k.id}`} target="_blank" className="p-1.5 text-slate-500 hover:text-emerald-600 rounded-lg border border-slate-200 hover:border-emerald-300 transition" title="Lihat Pratinjau"><FiEye className="w-3.5 h-3.5" /></Link>
-                            <button type="button" disabled={actionLoadingId === k.id} onClick={() => handleToggleApproval(k)} className={`px-3 py-1.5 rounded-xl font-bold text-xs transition shadow-xs ${k.is_approved ? 'bg-amber-100 hover:bg-amber-200 text-amber-900' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}`}>
-                              {actionLoadingId === k.id ? 'Memproses...' : k.is_approved ? 'Tolak / Batalkan' : 'Setujui Listing'}
+                            <Link
+                              to={`/kos/${k.id}`}
+                              target="_blank"
+                              aria-label={`Lihat pratinjau ${k.name}`}
+                              className="flex min-h-10 min-w-10 items-center justify-center rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] text-[var(--jk-ink)] hover:bg-[var(--jk-sage-50)]"
+                            >
+                              <FiEye className="h-4 w-4" aria-hidden="true" />
+                            </Link>
+                            <button
+                              type="button"
+                              disabled={actionLoadingId === k.id}
+                              onClick={() => setConfirmTarget(k)}
+                              className={`min-h-10 rounded-[10px] px-3 py-1.5 text-xs font-bold transition-colors disabled:opacity-50 ${
+                                k.is_approved
+                                  ? 'border border-[var(--jk-warn-fill)]/40 bg-[var(--jk-warn-bg)] text-[var(--jk-warn-text)]'
+                                  : 'bg-[var(--jk-wood-500)] text-white hover:bg-[var(--jk-wood-600)]'
+                              }`}
+                            >
+                              {actionLoadingId === k.id
+                                ? 'Memproses...'
+                                : k.is_approved
+                                  ? 'Batalkan'
+                                  : 'Setujui Listing'}
                             </button>
                           </div>
                         </td>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile Reflow Cards */}
+              <div className="divide-y divide-[var(--jk-cream-300)] md:hidden">
+                {kosList.map((k) => (
+                  <div key={k.id} className="space-y-3 p-4">
+                    <div className="flex items-start gap-3">
+                      <KosThumb
+                        src={k.primary_photo ? getPhotoUrl(k.primary_photo) : null}
+                        alt={k.name}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <Link
+                            to={`/kos/${k.id}`}
+                            target="_blank"
+                            className="truncate text-sm font-bold text-[var(--jk-ink)] hover:underline"
+                          >
+                            {k.name}
+                          </Link>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              TYPE_STYLES[k.type] || TYPE_STYLES.campur
+                            }`}
+                          >
+                            {k.type}
+                          </span>
+                        </div>
+                        <p className="truncate text-xs text-[var(--jk-muted)]">
+                          {k.district || 'Kota Jambi'} / {k.owner_name || `Pemilik #${k.owner_id}`}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="jk-tabular font-extrabold text-[var(--jk-wood-500)]">
+                        {k.min_price > 0 ? `${formatCurrency(k.min_price)}/bln` : '-'}
+                      </span>
+                      {k.is_approved ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-success-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-success-text)]">
+                          <FiCheck className="h-3 w-3" aria-hidden="true" />
+                          <span>Terverifikasi</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--jk-warn-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--jk-warn-text)]">
+                          <FiClock className="h-3 w-3" aria-hidden="true" />
+                          <span>Menunggu</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <Link
+                        to={`/kos/${k.id}`}
+                        target="_blank"
+                        className="jk-btn-outline min-h-10 px-3 py-2 text-xs"
+                      >
+                        Pratinjau
+                      </Link>
+                      <button
+                        type="button"
+                        disabled={actionLoadingId === k.id}
+                        onClick={() => setConfirmTarget(k)}
+                        className={`min-h-10 flex-1 rounded-[10px] px-3 py-2 text-xs font-bold disabled:opacity-50 ${
+                          k.is_approved
+                            ? 'border border-[var(--jk-warn-fill)]/40 bg-[var(--jk-warn-bg)] text-[var(--jk-warn-text)]'
+                            : 'bg-[var(--jk-wood-500)] text-white hover:bg-[var(--jk-wood-600)]'
+                        }`}
+                      >
+                        {actionLoadingId === k.id
+                          ? 'Memproses...'
+                          : k.is_approved
+                            ? 'Batalkan Listing'
+                            : 'Setujui Listing'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
           )}
 
           {totalPages > 1 && (
-            <div className="p-4 border-t border-slate-100 flex items-center justify-between text-xs">
-              <span className="text-slate-500">Halaman {page} dari {totalPages}</span>
+            <div className="flex items-center justify-between border-t border-[var(--jk-cream-300)] px-4 py-3.5 text-xs">
+              <span className="jk-tabular font-medium text-[var(--jk-muted)]">
+                Halaman {page} dari {totalPages}
+              </span>
               <div className="flex gap-2">
-                <button type="button" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50">Sebelumnya</button>
-                <button type="button" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50">Selanjutnya</button>
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="jk-btn-outline min-h-10 px-3 py-1.5 text-xs"
+                >
+                  Sebelumnya
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="jk-btn-outline min-h-10 px-3 py-1.5 text-xs"
+                >
+                  Selanjutnya
+                </button>
               </div>
             </div>
           )}
         </div>
+      </div>
 
-        {/* Floating Modal Konfirmasi Persetujuan Kos */}
+      {/* Confirmation Modal */}
+      <AnimatedModal
+        isOpen={Boolean(confirmTarget)}
+        onClose={() => {
+          if (!actionLoadingId) setConfirmTarget(null);
+        }}
+        title={
+          confirmTarget?.is_approved ? 'Batalkan Persetujuan Kos' : 'Setujui Listing Kos'
+        }
+        subtitle={confirmTarget?.name}
+        maxWidthClass="max-w-md"
+      >
         {confirmTarget && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs transition-opacity"
-            onClick={(e) => {
-              if (e.target === e.currentTarget && !actionLoadingId) setConfirmTarget(null);
-            }}
-          >
-            <div className="relative w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-100 p-6 space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className={`p-2.5 rounded-xl shrink-0 ${confirmTarget.is_approved ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}`}>
-                    {confirmTarget.is_approved ? <FiAlertTriangle className="w-5 h-5" /> : <FiCheckCircle className="w-5 h-5" />}
-                  </div>
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900">
-                      {confirmTarget.is_approved ? 'Tolak / Batalkan Persetujuan' : 'Setujui Listing Kos'}
-                    </h3>
-                    <p className="text-xs text-slate-500">Konfirmasi publikasi properti kos</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={!!actionLoadingId}
-                  onClick={() => setConfirmTarget(null)}
-                  className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer disabled:opacity-50"
-                  aria-label="Tutup"
-                >
-                  <FiX className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="text-xs text-slate-600 leading-relaxed bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+          <div className="space-y-4">
+            <div className="flex items-start gap-3 rounded-[12px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-4 text-sm leading-relaxed text-[var(--jk-ink-body)]">
+              {confirmTarget.is_approved ? (
+                <FiAlertTriangle
+                  className="mt-0.5 h-5 w-5 shrink-0 text-[var(--jk-warn-text)]"
+                  aria-hidden="true"
+                />
+              ) : (
+                <FiCheckCircle
+                  className="mt-0.5 h-5 w-5 shrink-0 text-[var(--jk-success-text)]"
+                  aria-hidden="true"
+                />
+              )}
+              <p>
                 {confirmTarget.is_approved ? (
-                  <p>
-                    Apakah Anda yakin ingin membatalkan persetujuan dan menyembunyikan listing kos <span className="font-bold text-slate-900">{confirmTarget.name}</span> dari publik? Kos tidak akan muncul di hasil pencarian pencari kos.
-                  </p>
+                  <>
+                    Yakin ingin menyembunyikan listing kos{' '}
+                    <strong className="font-bold text-[var(--jk-ink)]">
+                      {confirmTarget.name}
+                    </strong>{' '}
+                    dari pencarian publik pencari kos?
+                  </>
                 ) : (
-                  <p>
-                    Apakah Anda yakin ingin menyetujui listing kos <span className="font-bold text-slate-900">{confirmTarget.name}</span>? Kos akan langsung terverifikasi dan muncul di pencarian publik pencari kos.
-                  </p>
+                  <>
+                    Yakin ingin menyetujui listing kos{' '}
+                    <strong className="font-bold text-[var(--jk-ink)]">
+                      {confirmTarget.name}
+                    </strong>{' '}
+                    agar langsung terverifikasi dan muncul di pencarian publik?
+                  </>
                 )}
-              </div>
+              </p>
+            </div>
 
-              <div className="flex items-center justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={!!actionLoadingId}
-                  onClick={() => setConfirmTarget(null)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer disabled:opacity-50"
-                >
-                  Batal
-                </button>
-                <button
-                  type="button"
-                  disabled={!!actionLoadingId}
-                  onClick={handleConfirmAction}
-                  className={`px-4 py-2 text-xs font-bold text-white rounded-xl transition shadow-xs cursor-pointer disabled:opacity-50 ${
-                    confirmTarget.is_approved
-                      ? 'bg-amber-600 hover:bg-amber-700'
-                      : 'bg-emerald-600 hover:bg-emerald-700'
-                  }`}
-                >
-                  {actionLoadingId === confirmTarget.id
-                    ? 'Memproses...'
-                    : confirmTarget.is_approved
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--jk-cream-300)] pt-4">
+              <button
+                type="button"
+                disabled={Boolean(actionLoadingId)}
+                onClick={() => setConfirmTarget(null)}
+                className="jk-btn-outline text-xs sm:text-sm"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(actionLoadingId)}
+                onClick={handleConfirmAction}
+                className={
+                  confirmTarget.is_approved
+                    ? 'inline-flex min-h-11 items-center rounded-[12px] bg-[var(--jk-warn-fill)] px-4 py-2 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50 sm:text-sm'
+                    : 'jk-btn-primary text-xs sm:text-sm'
+                }
+              >
+                {actionLoadingId === confirmTarget.id
+                  ? 'Memproses...'
+                  : confirmTarget.is_approved
                     ? 'Ya, Batalkan Listing'
                     : 'Ya, Setujui Listing'}
-                </button>
-              </div>
+              </button>
             </div>
           </div>
         )}
-      </div>
+      </AnimatedModal>
     </div>
   );
 }

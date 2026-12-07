@@ -1,7 +1,5 @@
 import { useState } from 'react';
 import {
-  FiCreditCard,
-  FiX,
   FiCheck,
   FiSmartphone,
   FiExternalLink,
@@ -9,8 +7,15 @@ import {
   FiZap,
 } from 'react-icons/fi';
 import { BsQrCode } from 'react-icons/bs';
+import AnimatedModal from '../common/AnimatedModal';
 import api from '../../services/api';
 import { formatCurrency } from '../../utils/formatCurrency';
+
+const PAYMENT_METHODS = [
+  { id: 'qris', label: 'QRIS' },
+  { id: 'gopay', label: 'GoPay' },
+  { id: 'transfer', label: 'Transfer' },
+];
 
 function PaymentModalContent({ onClose, paymentData, onPaymentSuccess }) {
   const [checking, setChecking] = useState(false);
@@ -25,14 +30,12 @@ function PaymentModalContent({ onClose, paymentData, onPaymentSuccess }) {
   const amount = paymentData?.amount || invoice?.amount;
   const isMock = Boolean(paymentData?.is_mock || !redirectUrl);
 
-  // Direct open Midtrans gateway (only for real gateway)
   const handleOpenGateway = () => {
     if (redirectUrl && !isMock) {
       window.open(redirectUrl, '_blank', 'noopener,noreferrer');
     }
   };
 
-  // Check payment status from backend
   const handleCheckStatus = async () => {
     if (!invoice?.id) return;
     setChecking(true);
@@ -43,7 +46,7 @@ function PaymentModalContent({ onClose, paymentData, onPaymentSuccess }) {
 
       if (latestInvoice?.status === 'paid') {
         setPaymentStatus('paid');
-        setStatusMessage('Pembayaran berhasil dikonfirmasi! Tagihan Anda telah lunas.');
+        setStatusMessage('Pembayaran berhasil dikonfirmasi. Tagihan Anda telah lunas.');
         if (onPaymentSuccess) {
           onPaymentSuccess(latestInvoice);
         }
@@ -57,7 +60,6 @@ function PaymentModalContent({ onClose, paymentData, onPaymentSuccess }) {
     }
   };
 
-  // Sandbox simulation helper for demonstration & testing
   const handleSimulatePayment = async () => {
     if (!invoice?.id) return;
     setSimulating(true);
@@ -68,13 +70,14 @@ function PaymentModalContent({ onClose, paymentData, onPaymentSuccess }) {
       });
 
       setPaymentStatus('paid');
-      setStatusMessage('Pembayaran simulasi berhasil! Tagihan otomatis tercatat lunas dan status sewa aktif.');
+      setStatusMessage(
+        'Pembayaran simulasi berhasil. Tagihan otomatis tercatat lunas dan status sewa aktif.'
+      );
 
       if (onPaymentSuccess && res.data?.invoice) {
         onPaymentSuccess(res.data.invoice);
       }
     } catch {
-      // Fallback to webhook callback if simulate-pay route has issue
       try {
         const currentOrderId = orderId || `INV-${invoice.id}-${Date.now()}`;
         await api.post('/payments/callback', {
@@ -87,220 +90,188 @@ function PaymentModalContent({ onClose, paymentData, onPaymentSuccess }) {
           settlement_time: new Date().toISOString().slice(0, 19).replace('T', ' '),
         });
         setPaymentStatus('paid');
-        setStatusMessage('Pembayaran sandbox berhasil dikonfirmasi lunas!');
+        setStatusMessage('Pembayaran sandbox berhasil dikonfirmasi lunas.');
         const fresh = await api.get(`/invoices/${invoice.id}`);
         if (onPaymentSuccess && fresh.data?.invoice) {
           onPaymentSuccess(fresh.data.invoice);
         }
       } catch (innerErr) {
-        setStatusMessage(innerErr.response?.data?.error || 'Gagal memproses pembayaran simulasi');
+        setStatusMessage(
+          innerErr.response?.data?.error || 'Gagal memproses pembayaran simulasi'
+        );
       }
     } finally {
       setSimulating(false);
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs overflow-y-auto">
-      <div className="bg-white rounded-3xl w-full max-w-md p-6 sm:p-7 shadow-2xl border border-slate-100 text-left my-auto space-y-5 max-h-[92vh] overflow-y-auto">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
-          <div className="flex items-center gap-2">
-            <span className="text-xl text-emerald-600">
-              <FiCreditCard className="w-5 h-5" />
-            </span>
-            <div>
-              <h3 className="font-bold text-base text-slate-900">
-                Pembayaran Tagihan Sewa
-              </h3>
-              <p className="text-xs text-slate-500">
-                {isMock ? 'Simulasi Gateway QRIS (Sandbox Demo)' : 'Midtrans Gateway (QRIS)'}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tutup"
-            className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition cursor-pointer"
-          >
-            <FiX className="w-4 h-4" />
-          </button>
+  if (paymentStatus === 'paid') {
+    return (
+      <div className="space-y-4 py-2 text-center">
+        <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] text-[var(--jk-sage-700)]">
+          <FiCheck className="h-8 w-8" aria-hidden="true" />
+        </div>
+        <div className="space-y-1">
+          <h3 className="jk-display text-xl font-semibold text-[var(--jk-ink)]">
+            Pembayaran Berhasil
+          </h3>
+          <p className="mx-auto max-w-sm text-xs leading-relaxed text-[var(--jk-muted)]">
+            {statusMessage || 'Tagihan sewa kamar Anda telah lunas terbayar.'}
+          </p>
         </div>
 
-        {/* Success Screen */}
-        {paymentStatus === 'paid' ? (
-          <div className="space-y-4 text-center py-4">
-            <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center text-3xl mx-auto shadow-inner">
-              <FiCheck className="w-8 h-8 text-emerald-600" />
-            </div>
-            <div className="space-y-1">
-              <h4 className="text-lg font-extrabold text-slate-900">Pembayaran Berhasil!</h4>
-              <p className="text-xs text-slate-600 max-w-sm mx-auto leading-relaxed">
-                {statusMessage || 'Tagihan sewa kamar Anda telah lunas terbayar.'}
-              </p>
-            </div>
-
-            <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 text-left text-xs space-y-1.5">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Total Dibayar</span>
-                <span className="font-extrabold text-emerald-700">
-                  {formatCurrency(amount)}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Metode</span>
-                <span className="font-bold text-slate-800 uppercase">{selectedMethod}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Status</span>
-                <span className="font-bold text-emerald-700">Lunas (Paid)</span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-full py-2.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition shadow-xs cursor-pointer"
-            >
-              Selesai & Tutup
-            </button>
+        <div className="space-y-2 rounded-[14px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-4 text-left text-xs">
+          <div className="flex justify-between gap-2">
+            <span className="text-[var(--jk-muted)]">Total Dibayar</span>
+            <span className="jk-tabular font-bold text-[var(--jk-wood-500)]">
+              {formatCurrency(amount)}
+            </span>
           </div>
-        ) : (
-          /* Payment Prompt & Gateway Links */
-          <div className="space-y-4">
-            {/* Amount Box */}
-            <div className="p-4 bg-emerald-50/70 rounded-2xl border border-emerald-100 space-y-1 text-center">
-              <span className="text-[11px] font-medium text-emerald-800 uppercase tracking-wider block">
-                Total yang Harus Dibayar
-              </span>
-              <span className="text-2xl sm:text-3xl font-extrabold text-emerald-700 block">
-                {formatCurrency(amount)}
-              </span>
-              <span className="text-[11px] text-emerald-800 font-semibold block pt-0.5">
-                {invoice?.kos?.name} — {invoice?.room?.room_number || 'Kamar Pilihan'}
-              </span>
-            </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-[var(--jk-muted)]">Metode</span>
+            <span className="font-bold uppercase text-[var(--jk-ink)]">{selectedMethod}</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-[var(--jk-muted)]">Status</span>
+            <span className="font-bold text-[var(--jk-sage-700)]">Lunas (Paid)</span>
+          </div>
+        </div>
 
-            {/* Method Tabs */}
-            <div className="space-y-1.5">
-              <span className="text-[11px] font-bold text-slate-600 block">
-                Pilih Metode Pembayaran:
-              </span>
-              <div className="grid grid-cols-3 gap-1.5 text-xs">
-                {[
-                  { id: 'qris', label: 'QRIS' },
-                  { id: 'gopay', label: 'GoPay' },
-                  { id: 'transfer', label: 'Transfer' },
-                ].map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setSelectedMethod(m.id)}
-                    className={`py-2 px-2 rounded-xl font-bold border transition text-center cursor-pointer ${
-                      selectedMethod === m.id
-                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="jk-btn-primary min-h-11 w-full text-xs font-bold"
+        >
+          Selesai &amp; Tutup
+        </button>
+      </div>
+    );
+  }
 
-            {/* QRIS / Mock Visual Card */}
-            {selectedMethod === 'qris' && (
-              <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 text-center space-y-2">
-                <div className="inline-flex items-center justify-center p-3 bg-white rounded-2xl border border-slate-200 shadow-xs">
-                  <BsQrCode className="w-24 h-24 text-slate-900" />
-                </div>
-                <div>
-                  <p className="text-xs font-bold text-slate-800">QRIS JeJakos Standar</p>
-                  <p className="text-[10px] text-slate-500">
-                    Bisa dipindai dengan BCA Mobile, Livin, GoPay, OVO, ShopeePay, DANA
-                  </p>
-                </div>
-              </div>
-            )}
+  return (
+    <div className="space-y-4 text-left">
+      {/* Amount Box */}
+      <div className="space-y-1 rounded-[14px] border border-[var(--jk-sage-200)] bg-[var(--jk-sage-50)] p-4 text-center">
+        <span className="jk-label block text-[10px] text-[var(--jk-sage-700)]">
+          Total yang Harus Dibayar
+        </span>
+        <span className="jk-display jk-tabular block text-2xl font-semibold text-[var(--jk-wood-500)] sm:text-3xl">
+          {formatCurrency(amount)}
+        </span>
+        <span className="block pt-0.5 text-xs font-semibold text-[var(--jk-ink-body)]">
+          {invoice?.kos?.name}
+          {invoice?.room?.room_number ? `, ${invoice.room.room_number}` : ', Kamar Pilihan'}
+        </span>
+      </div>
 
-            {selectedMethod !== 'qris' && (
-              <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-1.5 text-xs text-slate-700">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Nomor Rekening / VA:</span>
-                  <span className="font-mono font-bold text-slate-900">8801 0812 3456 7890</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Atas Nama:</span>
-                  <span className="font-semibold text-slate-800">JeJakos Jambi ({invoice?.kos?.name})</span>
-                </div>
-              </div>
-            )}
-
-            {/* Status message notice */}
-            {statusMessage && (
-              <div
-                className={`p-3 rounded-xl text-xs font-semibold border ${
-                  paymentStatus === 'paid'
-                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                    : 'bg-amber-50 text-amber-800 border-amber-200'
+      {/* Method Selector */}
+      <div className="space-y-2">
+        <span className="jk-label block text-[11px] text-[var(--jk-muted)]">
+          Pilih Metode Pembayaran
+        </span>
+        <div className="grid grid-cols-3 gap-2 text-xs" role="radiogroup" aria-label="Metode Pembayaran">
+          {PAYMENT_METHODS.map((m) => {
+            const active = selectedMethod === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => setSelectedMethod(m.id)}
+                className={`min-h-11 rounded-[10px] border px-2 font-bold transition ${
+                  active
+                    ? 'border-[var(--jk-sage-700)] bg-[var(--jk-sage-600)] text-white'
+                    : 'border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] text-[var(--jk-ink-body)] hover:border-[var(--jk-cream-border)]'
                 }`}
               >
-                {statusMessage}
-              </div>
-            )}
-
-            {/* Action Buttons */}
-            <div className="space-y-2 pt-1">
-              {!isMock && redirectUrl && (
-                <button
-                  type="button"
-                  onClick={handleOpenGateway}
-                  className="w-full py-3 px-4 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition shadow-sm flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <FiSmartphone className="w-4 h-4" />
-                  <span>Buka Midtrans Snap Payment</span>
-                  <FiExternalLink className="w-3.5 h-3.5" />
-                </button>
-              )}
-
-              {/* Instant Simulator / Demo Button */}
-              <button
-                type="button"
-                disabled={simulating}
-                onClick={handleSimulatePayment}
-                className="w-full py-3 px-4 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition shadow-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                <FiZap className="w-4 h-4" />
-                <span>
-                  {simulating
-                    ? 'Memproses Pembayaran...'
-                    : `Bayar Sekarang (${formatCurrency(amount)}) — Simulasi Lunas`}
-                </span>
+                {m.label}
               </button>
+            );
+          })}
+        </div>
+      </div>
 
-              <button
-                type="button"
-                disabled={checking}
-                onClick={handleCheckStatus}
-                className="w-full py-2.5 px-4 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                <FiRefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />
-                <span>{checking ? 'Memeriksa...' : 'Cek Status Pembayaran'}</span>
-              </button>
-            </div>
-
-            <div className="pt-1 flex justify-end">
-              <button
-                type="button"
-                onClick={onClose}
-                className="py-1 px-3 text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
-              >
-                Tutup
-              </button>
-            </div>
+      {/* QRIS High-Contrast Card */}
+      {selectedMethod === 'qris' ? (
+        <div className="space-y-2.5 rounded-[14px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-4 text-center">
+          <div className="inline-flex items-center justify-center rounded-[14px] border border-[var(--jk-cream-border)] bg-white p-3.5 shadow-[var(--jk-shadow-sm)]">
+            <BsQrCode className="h-24 w-24 text-[#1F2D1A]" aria-hidden="true" />
           </div>
+          <div>
+            <p className="text-xs font-bold text-[var(--jk-ink)]">QRIS JeJakos Standar</p>
+            <p className="mt-0.5 text-[11px] text-[var(--jk-muted)]">
+              Dapat dipindai dengan BCA Mobile, Livin, GoPay, OVO, ShopeePay, atau DANA
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-2 rounded-[14px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] p-4 text-xs text-[var(--jk-ink-body)]">
+          <div className="flex justify-between gap-2">
+            <span className="text-[var(--jk-muted)]">Nomor Rekening / VA:</span>
+            <span className="jk-tabular font-mono font-bold text-[var(--jk-ink)]">
+              8801 0812 3456 7890
+            </span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-[var(--jk-muted)]">Atas Nama:</span>
+            <span className="text-right font-semibold text-[var(--jk-ink)]">
+              JeJakos Jambi ({invoice?.kos?.name})
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Status message notice */}
+      {statusMessage && (
+        <div
+          role="status"
+          className="rounded-[12px] border border-[var(--jk-warn-fill)]/35 bg-[var(--jk-warn-bg)] p-3 text-xs font-semibold text-[var(--jk-warn-text)]"
+        >
+          {statusMessage}
+        </div>
+      )}
+
+      {/* Action Buttons */}
+      <div className="space-y-2 pt-1">
+        {!isMock && redirectUrl && (
+          <button
+            type="button"
+            onClick={handleOpenGateway}
+            className="jk-btn-secondary flex min-h-11 w-full items-center justify-center gap-2 px-4 text-xs font-bold"
+          >
+            <FiSmartphone className="h-4 w-4" aria-hidden="true" />
+            <span>Buka Midtrans Snap Payment</span>
+            <FiExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         )}
+
+        <button
+          type="button"
+          disabled={simulating}
+          onClick={handleSimulatePayment}
+          className="jk-btn-primary flex min-h-11 w-full items-center justify-center gap-2 px-4 text-xs font-bold disabled:opacity-50"
+        >
+          <FiZap className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="jk-tabular">
+            {simulating
+              ? 'Memproses Pembayaran...'
+              : `Bayar Sekarang (${formatCurrency(amount)}) · Simulasi Lunas`}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          disabled={checking}
+          onClick={handleCheckStatus}
+          className="jk-btn-outline flex min-h-11 w-full items-center justify-center gap-2 px-4 text-xs font-semibold disabled:opacity-50"
+        >
+          <FiRefreshCw
+            className={`h-3.5 w-3.5 ${checking ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
+          <span>{checking ? 'Memeriksa...' : 'Cek Status Pembayaran'}</span>
+        </button>
       </div>
     </div>
   );
@@ -309,17 +280,27 @@ function PaymentModalContent({ onClose, paymentData, onPaymentSuccess }) {
 export default function PaymentModal({
   isOpen,
   onClose,
-  paymentData, // { invoice, redirect_url, token, order_id, amount, is_mock }
+  paymentData,
   onPaymentSuccess,
 }) {
-  if (!isOpen || !paymentData) return null;
+  const isMock = Boolean(paymentData?.is_mock || !paymentData?.redirect_url);
 
   return (
-    <PaymentModalContent
-      key={`${paymentData.invoice?.id}_${paymentData.order_id || 'pay'}`}
+    <AnimatedModal
+      isOpen={Boolean(isOpen && paymentData)}
       onClose={onClose}
-      paymentData={paymentData}
-      onPaymentSuccess={onPaymentSuccess}
-    />
+      title="Pembayaran Tagihan Sewa"
+      subtitle={isMock ? 'Simulasi Gateway QRIS (Sandbox Demo)' : 'Midtrans Gateway (QRIS)'}
+      maxWidthClass="max-w-md"
+    >
+      {paymentData && (
+        <PaymentModalContent
+          key={`${paymentData.invoice?.id}_${paymentData.order_id || 'pay'}`}
+          onClose={onClose}
+          paymentData={paymentData}
+          onPaymentSuccess={onPaymentSuccess}
+        />
+      )}
+    </AnimatedModal>
   );
 }

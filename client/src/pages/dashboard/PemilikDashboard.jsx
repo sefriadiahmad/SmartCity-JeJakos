@@ -1,21 +1,87 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { FiAlertTriangle, FiHome, FiCamera, FiMapPin, FiLayers, FiEdit2, FiTrash2, FiPlus, FiClock, FiCheckCircle } from 'react-icons/fi';
+import {
+  FiAlertTriangle,
+  FiHome,
+  FiCamera,
+  FiMapPin,
+  FiLayers,
+  FiEdit2,
+  FiTrash2,
+  FiPlus,
+  FiClock,
+  FiCheckCircle,
+} from 'react-icons/fi';
 import useAuth from '../../hooks/useAuth';
 import api from '../../services/api';
 import { formatCurrency } from '../../utils/formatCurrency';
 import { getPhotoUrl } from '../../utils/imageUrl';
+import AnimatedModal from '../../components/common/AnimatedModal';
 import KosFormModal from './components/KosFormModal';
 import RoomManagementModal from './components/RoomManagementModal';
 import PhotoUploadModal from './components/PhotoUploadModal';
 import PesananMasukTab from './components/PesananMasukTab';
 import TagihanPenghuniTab from './components/TagihanPenghuniTab';
 
+const SECTION_HEADER = {
+  kos: {
+    eyebrow: 'Operasional pemilik',
+    title: 'Kelola Properti & Sewa Kos',
+    description:
+      'Atur daftar kos, ketersediaan kamar, foto properti, dan tarif sewa Anda di Jambi.',
+  },
+  bookings: {
+    eyebrow: 'Operasional pemilik',
+    title: 'Pesanan Masuk',
+    description:
+      'Tinjau, terima, atau kelola permohonan sewa kamar dari calon penghuni kos Anda.',
+  },
+  invoices: {
+    eyebrow: 'Operasional pemilik',
+    title: 'Tagihan Penghuni',
+    description:
+      'Pantau status pembayaran sewa bulanan dan catat pelunasan tunai maupun transfer.',
+  },
+};
+
+const TYPE_BADGE_STYLES = {
+  putra: 'bg-[var(--jk-sage-600)] text-white',
+  putri: 'bg-[var(--jk-wood-500)] text-white',
+  campur: 'bg-[var(--jk-ink)] text-white',
+};
+
+function OwnerKosPhoto({ src, alt }) {
+  const [failedSrc, setFailedSrc] = useState(null);
+  const showImage = Boolean(src) && failedSrc !== src;
+
+  if (!showImage) {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center bg-[var(--jk-sage-100)] text-xs font-semibold text-[var(--jk-muted)]">
+        <FiCamera className="mb-1.5 h-6 w-6 text-[var(--jk-sage-600)]" aria-hidden="true" />
+        <span>Belum ada foto</span>
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      width={640}
+      height={360}
+      loading="lazy"
+      onError={() => setFailedSrc(src)}
+      className="h-full w-full object-cover"
+    />
+  );
+}
+
 export default function PemilikDashboard() {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const rawTab = searchParams.get('tab');
   const activeTab = rawTab === 'bookings' ? 'bookings' : rawTab === 'invoices' ? 'invoices' : 'kos';
+  const sectionMeta = SECTION_HEADER[activeTab];
 
   const [kosList, setKosList] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -73,7 +139,22 @@ export default function PemilikDashboard() {
     };
   }, [userId]);
 
-  // Actions
+  // Register global callbacks for post-creation flow in KosFormModal
+  useEffect(() => {
+    window.__jejakos_openRooms = (kos) => {
+      setSelectedKosForRooms(kos);
+      setRoomModalOpen(true);
+    };
+    window.__jejakos_openPhotos = (kos) => {
+      setSelectedKosForPhotos(kos);
+      setPhotoModalOpen(true);
+    };
+    return () => {
+      delete window.__jejakos_openRooms;
+      delete window.__jejakos_openPhotos;
+    };
+  }, []);
+
   const handleOpenCreateKos = () => {
     setSelectedKosForEdit(null);
     setKosModalOpen(true);
@@ -114,213 +195,210 @@ export default function PemilikDashboard() {
     setPhotoModalOpen(true);
   };
 
-  // Register global callbacks for post-creation flow in KosFormModal
-  useEffect(() => {
-    window.__jejakos_openRooms = (kos) => {
-      setSelectedKosForRooms(kos);
-      setRoomModalOpen(true);
-    };
-    window.__jejakos_openPhotos = (kos) => {
-      setSelectedKosForPhotos(kos);
-      setPhotoModalOpen(true);
-    };
-    return () => {
-      delete window.__jejakos_openRooms;
-      delete window.__jejakos_openPhotos;
-    };
-  }, []);
-
-  // Stat calculations
   const totalKos = kosList.length;
   const totalRooms = kosList.reduce((acc, k) => acc + (k.total_rooms || 0), 0);
   const availableRooms = kosList.reduce((acc, k) => acc + (k.available_rooms || 0), 0);
   const occupiedRooms = totalRooms - availableRooms;
 
   return (
-    <div className="flex-1 bg-slate-50 py-8">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+    <div className="flex-1 bg-[var(--jk-cream-50)] py-7 sm:py-8">
+      <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
         {/* Unapproved Notice Banner */}
         {user?.role === 'pemilik' && !user?.is_approved && (
-          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-3 shadow-xs">
-            <FiAlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+          <div
+            role="status"
+            className="flex items-start gap-3 rounded-[16px] border border-[var(--jk-warn-fill)]/35 bg-[var(--jk-warn-bg)] p-4 text-[var(--jk-warn-text)]"
+          >
+            <FiAlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
             <div className="text-xs leading-relaxed">
-              <p className="font-bold text-sm">Akun Dalam Verifikasi Admin</p>
+              <p className="text-sm font-bold">Akun Dalam Verifikasi Admin</p>
               <p className="mt-0.5">
-                Akun pemilik Anda saat ini sedang ditinjau oleh Admin JeJakos. Setelah diverifikasi oleh admin, seluruh listing kos yang Anda daftarkan dapat dipublikasikan untuk pencari kos.
+                Akun pemilik Anda sedang ditinjau oleh Admin JeJakos. Setelah diverifikasi, seluruh listing kos yang Anda daftarkan akan tampil untuk pencari kos.
               </p>
             </div>
           </div>
         )}
 
-        {/* Header & Main CTA */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        {/* Header & Primary Action */}
+        <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <h1 className="text-2xl font-bold text-slate-900">
-              Dashboard Pemilik Kos
+            <p className="jk-label text-[var(--jk-sage-700)]">{sectionMeta.eyebrow}</p>
+            <h1 className="jk-display mt-1 text-[clamp(1.6rem,2vw+0.8rem,2.2rem)] font-semibold leading-tight text-[var(--jk-ink)]">
+              {sectionMeta.title}
             </h1>
-            <p className="text-sm text-slate-600 mt-1">
-              Kelola properti kos, pesanan sewa masuk, dan ketersediaan kamar di Jambi
-            </p>
+            <p className="mt-1 text-sm text-[var(--jk-muted)]">{sectionMeta.description}</p>
           </div>
 
           {activeTab === 'kos' && (
             <button
               type="button"
               onClick={handleOpenCreateKos}
-              className="px-4 py-2.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition shadow-sm hover:shadow flex items-center gap-2 cursor-pointer"
+              className="jk-btn-primary text-xs sm:text-sm"
             >
-              <FiPlus className="h-4 w-4" />
+              <FiPlus className="h-4 w-4" aria-hidden="true" />
               <span>Tambah Kos Baru</span>
             </button>
           )}
         </div>
 
-        {/* Tab Content — driven by sidebar ?tab= query param */}
+        {/* Active Section View (switched via DashboardLayout sidebar links) */}
         {activeTab === 'bookings' ? (
           <PesananMasukTab />
         ) : activeTab === 'invoices' ? (
-          /* Tab 3: Tagihan Penghuni & Catat Manual (F-33, F-35) */
           <TagihanPenghuniTab kosList={kosList} />
         ) : (
-          /* Tab 1: Properti Kos */
           <>
-            {/* Stats Grid */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-xs">
-                <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Total Kos</p>
-                <p className="text-2xl font-bold text-slate-900 mt-1">{totalKos}</p>
-                <p className="text-[11px] text-slate-400 mt-0.5">Properti terdaftar</p>
+            {/* Property Stats Strip */}
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <div className="jk-card p-4">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--jk-muted)]">
+                  Total Kos
+                </p>
+                <p className="jk-tabular mt-1 text-2xl font-extrabold text-[var(--jk-ink)]">
+                  {totalKos}
+                </p>
+                <p className="mt-0.5 text-xs text-[var(--jk-muted)]">Properti terdaftar</p>
               </div>
 
-              <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-xs">
-                <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Total Kamar</p>
-                <p className="text-2xl font-bold text-slate-900 mt-1">{totalRooms}</p>
-                <p className="text-[11px] text-slate-400 mt-0.5">Semua unit kamar</p>
+              <div className="jk-card p-4">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--jk-muted)]">
+                  Total Kamar
+                </p>
+                <p className="jk-tabular mt-1 text-2xl font-extrabold text-[var(--jk-ink)]">
+                  {totalRooms}
+                </p>
+                <p className="mt-0.5 text-xs text-[var(--jk-muted)]">Semua unit kamar</p>
               </div>
 
-              <div className="p-5 bg-white rounded-2xl border border-emerald-100 bg-emerald-50/20 shadow-xs">
-                <p className="text-xs font-medium text-emerald-800 uppercase tracking-wider">Kamar Tersedia</p>
-                <p className="text-2xl font-bold text-emerald-700 mt-1">{availableRooms}</p>
-                <p className="text-[11px] text-emerald-600 mt-0.5">Siap dihuni</p>
+              <div className="rounded-[14px] border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] p-4">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--jk-sage-700)]">
+                  Kamar Tersedia
+                </p>
+                <p className="jk-tabular mt-1 text-2xl font-extrabold text-[var(--jk-sage-700)]">
+                  {availableRooms}
+                </p>
+                <p className="mt-0.5 text-xs text-[var(--jk-sage-700)]">Siap dihuni</p>
               </div>
 
-              <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-xs">
-                <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Kamar Terisi</p>
-                <p className="text-2xl font-bold text-slate-700 mt-1">{occupiedRooms}</p>
-                <p className="text-[11px] text-slate-400 mt-0.5">Sedang disewa</p>
+              <div className="jk-card p-4">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--jk-muted)]">
+                  Kamar Terisi
+                </p>
+                <p className="jk-tabular mt-1 text-2xl font-extrabold text-[var(--jk-wood-500)]">
+                  {occupiedRooms}
+                </p>
+                <p className="mt-0.5 text-xs text-[var(--jk-muted)]">Sedang disewa</p>
               </div>
             </div>
 
             {/* Kos List Section */}
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-lg font-bold text-slate-900">
+              <div className="flex items-center justify-between border-b border-[var(--jk-cream-300)] pb-3">
+                <h2 className="jk-display text-xl font-semibold text-[var(--jk-ink)]">
                   Daftar Properti Kos Anda
                 </h2>
-                <span className="text-xs text-slate-500">
+                <span className="jk-tabular text-xs font-bold text-[var(--jk-muted)]">
                   {kosList.length} properti
                 </span>
               </div>
 
               {error && (
-                <div className="p-4 bg-red-50 text-red-700 text-xs rounded-2xl border border-red-200">
+                <div
+                  role="alert"
+                  className="rounded-[14px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] p-4 text-xs font-medium text-[var(--jk-danger-text)]"
+                >
                   {error}
                 </div>
               )}
 
               {loading ? (
-                <div className="py-20 flex justify-center items-center">
-                  <div className="animate-spin rounded-full h-8 w-8 border-3 border-emerald-600 border-t-transparent" />
+                <div
+                  role="status"
+                  aria-label="Memuat daftar properti kos"
+                  className="grid grid-cols-1 gap-5 md:grid-cols-2"
+                >
+                  <span className="sr-only">Memuat daftar properti kos...</span>
+                  {[1, 2].map((i) => (
+                    <div
+                      key={i}
+                      aria-hidden="true"
+                      className="h-80 animate-pulse rounded-[16px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-200)]"
+                    />
+                  ))}
                 </div>
               ) : kosList.length === 0 ? (
-                <div className="py-16 text-center bg-white rounded-3xl border border-dashed border-slate-300 p-8 space-y-4">
-                  <div className="w-16 h-16 mx-auto rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                    <FiHome className="h-8 w-8" />
+                <div className="space-y-4 rounded-[18px] border border-dashed border-[var(--jk-cream-border)] bg-[var(--jk-cream-100)] p-10 text-center sm:p-14">
+                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-[14px] border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] text-[var(--jk-sage-700)]">
+                    <FiHome className="h-7 w-7" aria-hidden="true" />
                   </div>
                   <div>
-                    <h3 className="text-base font-bold text-slate-900">
+                    <h3 className="jk-display text-xl font-semibold text-[var(--jk-ink)]">
                       Belum Ada Properti Kos
                     </h3>
-                    <p className="text-xs text-slate-500 max-w-sm mx-auto mt-1">
-                      Mulai digitalisasikan usaha kos Anda di Provinsi Jambi dengan mendaftarkan kos pertama Anda.
+                    <p className="mx-auto mt-1 max-w-sm text-sm text-[var(--jk-muted)]">
+                      Mulai kelola properti kos Anda secara digital dengan menambahkan listing pertama.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={handleOpenCreateKos}
-                    className="px-5 py-2.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition shadow-sm cursor-pointer"
+                    className="jk-btn-primary text-sm"
                   >
-                    + Tambah Kos Sekarang
+                    <FiPlus className="h-4 w-4" aria-hidden="true" />
+                    <span>Tambah Kos Sekarang</span>
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
                   {kosList.map((kos) => {
                     const photoSrc = getPhotoUrl(kos.primary_photo || kos.photos?.[0]?.photo_url);
 
                     return (
-                      <div
+                      <article
                         key={kos.id}
-                        className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs hover:shadow-md transition flex flex-col justify-between"
+                        className="jk-card flex flex-col justify-between overflow-hidden"
                       >
                         <div>
-                          {/* Image Header with Badges */}
-                          <div className="relative aspect-16/9 bg-slate-100 overflow-hidden">
-                            {photoSrc ? (
-                              <img
-                                src={photoSrc}
-                                alt={kos.name}
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 text-xs">
-                                <FiCamera className="h-6 w-6 mb-1" />
-                                <span>Belum ada foto</span>
-                              </div>
-                            )}
+                          {/* Photo header */}
+                          <div className="relative aspect-[16/9] overflow-hidden bg-[var(--jk-sage-100)]">
+                            <OwnerKosPhoto src={photoSrc} alt={kos.name} />
 
-                            {/* Badges Overlay */}
-                            <div className="absolute top-3 left-3 flex flex-wrap gap-1.5">
-                              {/* Type */}
+                            <div className="absolute left-3 top-3 flex flex-wrap gap-1.5">
                               <span
-                                className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-md shadow-xs ${
-                                  kos.type === 'putra'
-                                    ? 'bg-blue-600 text-white'
-                                    : kos.type === 'putri'
-                                    ? 'bg-pink-600 text-white'
-                                    : 'bg-emerald-600 text-white'
+                                className={`rounded-[7px] px-2.5 py-0.5 text-[11px] font-bold capitalize ${
+                                  TYPE_BADGE_STYLES[kos.type] || 'bg-[var(--jk-ink)] text-white'
                                 }`}
                               >
                                 Kos {kos.type}
                               </span>
 
-                              {/* Approval */}
                               <span
-                                className={`text-[10px] font-semibold px-2 py-0.5 rounded-md shadow-xs ${
+                                className={`inline-flex items-center gap-1 rounded-[7px] px-2.5 py-0.5 text-[11px] font-bold ${
                                   kos.is_approved
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-amber-100 text-amber-800'
+                                    ? 'bg-[var(--jk-success-bg)] text-[var(--jk-success-text)]'
+                                    : 'bg-[var(--jk-warn-bg)] text-[var(--jk-warn-text)]'
                                 }`}
                               >
                                 {kos.is_approved ? (
-                                  <span className="inline-flex items-center gap-1">
-                                    <FiCheckCircle className="w-3 h-3" /> Terverifikasi
-                                  </span>
+                                  <>
+                                    <FiCheckCircle className="h-3 w-3" aria-hidden="true" />
+                                    <span>Terverifikasi</span>
+                                  </>
                                 ) : (
-                                  <span className="inline-flex items-center gap-1">
-                                    <FiClock className="w-3 h-3" /> Menunggu Approval
-                                  </span>
+                                  <>
+                                    <FiClock className="h-3 w-3" aria-hidden="true" />
+                                    <span>Menunggu Verifikasi</span>
+                                  </>
                                 )}
                               </span>
                             </div>
 
-                            {/* Status Active/Inactive Badge */}
-                            <div className="absolute top-3 right-3">
+                            <div className="absolute right-3 top-3">
                               <span
-                                className={`text-[10px] font-semibold px-2 py-0.5 rounded-md shadow-xs ${
+                                className={`rounded-[7px] px-2.5 py-0.5 text-[11px] font-bold ${
                                   kos.status === 'active'
-                                    ? 'bg-white/90 text-slate-800'
-                                    : 'bg-slate-800 text-white'
+                                    ? 'bg-[var(--jk-cream-50)]/95 text-[var(--jk-ink)]'
+                                    : 'bg-[var(--jk-ink)] text-[var(--jk-cream-50)]'
                                 }`}
                               >
                                 {kos.status === 'active' ? 'Aktif' : 'Nonaktif'}
@@ -328,49 +406,54 @@ export default function PemilikDashboard() {
                             </div>
                           </div>
 
-                          {/* Content */}
-                          <div className="p-5 space-y-3">
+                          {/* Card content */}
+                          <div className="space-y-3 p-5">
                             <div>
-                              <h3 className="text-base font-bold text-slate-900 line-clamp-1">
+                              <h3 className="jk-display line-clamp-1 text-lg font-semibold text-[var(--jk-ink)]">
                                 {kos.name}
                               </h3>
-                              <p className="text-xs text-slate-500 line-clamp-1 mt-0.5 flex items-center gap-1">
-                                <FiMapPin className="h-3 w-3 shrink-0" /> {kos.district ? `${kos.district}, ` : ''}{kos.address}
+                              <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--jk-muted)]">
+                                <FiMapPin
+                                  className="h-3.5 w-3.5 shrink-0 text-[var(--jk-wood-500)]"
+                                  aria-hidden="true"
+                                />
+                                <span className="truncate">
+                                  {kos.district ? `${kos.district}, ` : ''}
+                                  {kos.address}
+                                </span>
                               </p>
                             </div>
 
-                            {/* Room stats & Price */}
-                            <div className="flex items-center justify-between text-xs py-2 px-3 bg-slate-50 rounded-xl border border-slate-100">
-                              <div>
-                                <span className="text-slate-500">Unit: </span>
-                                <span className="font-bold text-slate-800">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)] px-3.5 py-2.5 text-xs">
+                              <div className="jk-tabular">
+                                <span className="text-[var(--jk-muted)]">Unit: </span>
+                                <strong className="font-bold text-[var(--jk-ink)]">
                                   {kos.total_rooms || 0} Kamar
-                                </span>
-                                <span className="text-emerald-700 font-medium ml-1">
+                                </strong>
+                                <span className="ml-1.5 font-bold text-[var(--jk-sage-700)]">
                                   ({kos.available_rooms || 0} tersedia)
                                 </span>
                               </div>
-                              <div>
-                                <span className="text-slate-500">Mulai: </span>
-                                <span className="font-bold text-slate-900">
+                              <div className="jk-tabular">
+                                <span className="text-[var(--jk-muted)]">Mulai: </span>
+                                <strong className="font-extrabold text-[var(--jk-wood-500)]">
                                   {kos.min_price > 0 ? formatCurrency(kos.min_price) : '-'}
-                                </span>
+                                </strong>
                               </div>
                             </div>
 
-                            {/* Facilities tags */}
                             {kos.facilities && kos.facilities.length > 0 && (
-                              <div className="flex flex-wrap gap-1">
+                              <div className="flex flex-wrap gap-1.5">
                                 {kos.facilities.slice(0, 4).map((f) => (
                                   <span
                                     key={f.id || f.name}
-                                    className="text-[10px] px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md"
+                                    className="rounded-[7px] border border-[var(--jk-sage-200)] bg-[var(--jk-sage-50)] px-2 py-0.5 text-[11px] font-semibold text-[var(--jk-ink-body)]"
                                   >
                                     {f.name}
                                   </span>
                                 ))}
                                 {kos.facilities.length > 4 && (
-                                  <span className="text-[10px] px-1.5 py-0.5 bg-slate-100 text-slate-400 rounded-md">
+                                  <span className="jk-tabular rounded-[7px] bg-[var(--jk-cream-200)] px-2 py-0.5 text-[11px] font-semibold text-[var(--jk-muted)]">
                                     +{kos.facilities.length - 4}
                                   </span>
                                 )}
@@ -379,22 +462,24 @@ export default function PemilikDashboard() {
                           </div>
                         </div>
 
-                        {/* Card Actions */}
-                        <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/50 flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5">
+                        {/* Actions Footer */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--jk-cream-300)] bg-[var(--jk-cream-100)]/65 px-5 py-3">
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               onClick={() => handleOpenRooms(kos)}
-                              className="px-3 py-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition cursor-pointer"
+                              className="inline-flex min-h-10 items-center gap-1.5 rounded-[10px] border border-[var(--jk-sage-border)] bg-[var(--jk-sage-100)] px-3 py-1.5 text-xs font-bold text-[var(--jk-ink)] transition-colors hover:bg-[var(--jk-sage-200)]"
                             >
-                              <FiLayers className="inline h-3.5 w-3.5 -mt-0.5" /> Kelola Kamar ({kos.total_rooms || 0})
+                              <FiLayers className="h-3.5 w-3.5 text-[var(--jk-sage-700)]" aria-hidden="true" />
+                              <span className="jk-tabular">Kamar ({kos.total_rooms || 0})</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => handleOpenPhotos(kos)}
-                              className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition cursor-pointer"
+                              className="inline-flex min-h-10 items-center gap-1.5 rounded-[10px] border border-[var(--jk-cream-border)] bg-[var(--jk-cream-50)] px-3 py-1.5 text-xs font-semibold text-[var(--jk-ink)] transition-colors hover:bg-[var(--jk-sage-50)]"
                             >
-                              <FiCamera className="inline h-3.5 w-3.5 -mt-0.5" /> Galeri ({kos.photos?.length || 0})
+                              <FiCamera className="h-3.5 w-3.5 text-[var(--jk-wood-500)]" aria-hidden="true" />
+                              <span className="jk-tabular">Galeri ({kos.photos?.length || 0})</span>
                             </button>
                           </div>
 
@@ -402,20 +487,22 @@ export default function PemilikDashboard() {
                             <button
                               type="button"
                               onClick={() => handleOpenEditKos(kos)}
-                              className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 transition cursor-pointer"
+                              className="inline-flex min-h-10 items-center gap-1 rounded-[10px] px-2.5 py-1.5 text-xs font-bold text-[var(--jk-ink-body)] hover:bg-[var(--jk-cream-200)] hover:text-[var(--jk-ink)]"
                             >
-                              <FiEdit2 className="inline h-3.5 w-3.5 -mt-0.5" /> Edit
+                              <FiEdit2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Edit</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => handleDeleteKos(kos)}
-                              className="px-2.5 py-1.5 text-xs font-medium text-red-600 hover:text-red-700 rounded-lg hover:bg-red-50 transition cursor-pointer"
+                              className="inline-flex min-h-10 items-center gap-1 rounded-[10px] px-2.5 py-1.5 text-xs font-bold text-[var(--jk-danger-text)] hover:bg-[var(--jk-danger-bg)]"
                             >
-                              <FiTrash2 className="inline h-3.5 w-3.5 -mt-0.5" /> Hapus
+                              <FiTrash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Hapus</span>
                             </button>
                           </div>
                         </div>
-                      </div>
+                      </article>
                     );
                   })}
                 </div>
@@ -456,69 +543,66 @@ export default function PemilikDashboard() {
         />
       )}
 
-      {/* Delete Confirmation Floating Modal */}
-      {kosToDelete && (
-        <div
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !deleteLoading) {
-              setKosToDelete(null);
-              setDeleteError('');
-            }
-          }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150"
-        >
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-100 p-6 space-y-4 animate-in zoom-in-95 duration-150">
-            <div className="flex items-start gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
-                <FiTrash2 className="h-6 w-6" />
-              </div>
-              <div className="flex-1">
-                <h3 className="text-base font-bold text-slate-900">
-                  Hapus Properti Kos
-                </h3>
-                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                  Yakin ingin menghapus properti kos <strong className="text-slate-900">"{kosToDelete.name}"</strong>? Semua kamar dan foto terkait juga akan terhapus.
-                </p>
-              </div>
+      {/* Accessible Delete Confirmation Modal */}
+      <AnimatedModal
+        isOpen={Boolean(kosToDelete)}
+        onClose={() => {
+          if (!deleteLoading) {
+            setKosToDelete(null);
+            setDeleteError('');
+          }
+        }}
+        title="Hapus Properti Kos"
+        subtitle={kosToDelete?.name}
+        maxWidthClass="max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-3.5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] text-[var(--jk-danger-text)]">
+              <FiTrash2 className="h-5 w-5" aria-hidden="true" />
             </div>
+            <p className="text-sm leading-relaxed text-[var(--jk-ink-body)]">
+              Yakin ingin menghapus properti{' '}
+              <strong className="font-bold text-[var(--jk-ink)]">
+                &quot;{kosToDelete?.name}&quot;
+              </strong>
+              ? Seluruh kamar dan foto yang terhubung juga akan dihapus permanen.
+            </p>
+          </div>
 
-            {deleteError && (
-              <div className="p-3 text-xs bg-rose-50 text-rose-700 border border-rose-200 rounded-xl">
-                {deleteError}
-              </div>
-            )}
-
-            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => {
-                  setKosToDelete(null);
-                  setDeleteError('');
-                }}
-                disabled={deleteLoading}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer disabled:opacity-50"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDeleteKos}
-                disabled={deleteLoading}
-                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition shadow-xs disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
-              >
-                {deleteLoading ? (
-                  'Menghapus...'
-                ) : (
-                  <>
-                    <FiTrash2 className="h-3.5 w-3.5" />
-                    <span>Hapus Properti</span>
-                  </>
-                )}
-              </button>
+          {deleteError && (
+            <div
+              role="alert"
+              className="rounded-[10px] border border-[var(--jk-danger-fill)]/35 bg-[var(--jk-danger-bg)] p-3 text-xs font-medium text-[var(--jk-danger-text)]"
+            >
+              {deleteError}
             </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2.5 border-t border-[var(--jk-cream-300)] pt-4">
+            <button
+              type="button"
+              onClick={() => {
+                setKosToDelete(null);
+                setDeleteError('');
+              }}
+              disabled={deleteLoading}
+              className="jk-btn-outline text-xs sm:text-sm"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmDeleteKos}
+              disabled={deleteLoading}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-[12px] bg-[var(--jk-danger-fill)] px-4 py-2 text-xs font-bold text-white transition-colors hover:opacity-90 disabled:opacity-50 sm:text-sm"
+            >
+              <FiTrash2 className="h-4 w-4" aria-hidden="true" />
+              <span>{deleteLoading ? 'Menghapus...' : 'Hapus Properti'}</span>
+            </button>
           </div>
         </div>
-      )}
+      </AnimatedModal>
     </div>
   );
 }
